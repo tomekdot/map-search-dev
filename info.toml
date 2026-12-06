@@ -1,0 +1,8 @@
+[meta]
+name = "Map Search"
+author = "tomekdot"
+version = "0.1.0-dev"
+category = "Interface"
+
+[script]
+timeout = 2000
