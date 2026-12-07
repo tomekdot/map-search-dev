@@ -302,15 +302,17 @@ void DrawHeaderCard() {
 
         // The mode chip would repeat the active tab, so it is dropped and only
         // the dialog state stays - and only in server mode, where it means
-        // something. Dot: ready with a page, idle without a dialog, busy while
-        // a scan or vote runs.
+        // something. Dot: blue when connected and loaded, red when connected
+        // but nothing is loaded yet, idle grey when offline, busy while a
+        // scan or vote runs.
         if (S_SourceMode == MapSource::ServerPlaylist) {
             string status = "no dialog";
+            bool loaded = g_entries.Length > 0 || g_dialogPageCount > 0;
             vec4 dot = IdleCol();
+            if (OnServer()) dot = loaded ? ConnectedCol() : ErrorCol();
             if (g_dialogPageCount > 0) {
                 status = "dialog page " + tostring(g_dialogPage + 1) + " / " +
                          tostring(g_dialogPageCount);
-                dot = ReadyCol();
             }
             if (g_pageScanActive || g_voteActive) dot = BusyCol();
             StatusChipAt(start, dot, status);

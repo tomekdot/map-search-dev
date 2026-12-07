@@ -55,6 +55,7 @@ class ThemePalette {
     vec4 teal;
     vec4 iceBlue;
     vec4 stateReady;   // connected / playlist loaded
+    vec4 stateConnected; // connected and loaded (header dot)
     vec4 stateBusy;    // scan or vote running
     vec4 stateError;   // failed import / stopped vote
     vec4 stateIdle;    // no dialog / nothing to act on
@@ -97,6 +98,7 @@ class ThemePalette {
         teal           = vec4(0.450, 0.620, 0.700, 1.00);
         iceBlue        = vec4(0.920, 0.930, 0.960, 1.00);
         stateReady     = emerald;
+        stateConnected = vec4(0.350, 0.650, 1.000, 1.00);
         stateBusy      = gold;
         stateError     = crimson;
         stateIdle      = vec4(0.550, 0.550, 0.620, 1.00);
@@ -141,6 +143,7 @@ class ThemePalette {
         teal           = vec4(0.700, 0.860, 0.950, 1.00);
         iceBlue        = vec4(1.000, 1.000, 1.000, 0.96);
         stateReady     = emerald;
+        stateConnected = vec4(0.450, 0.750, 1.000, 1.00);
         stateBusy      = gold;
         stateError     = crimson;
         stateIdle      = vec4(1.000, 1.000, 1.000, 0.55);
@@ -182,6 +185,7 @@ class ThemePalette {
         teal           = vec4(0.450, 0.620, 0.700, 1.00);
         iceBlue        = vec4(0.920, 0.930, 0.960, 1.00);
         stateReady     = emerald;
+        stateConnected = vec4(0.350, 0.650, 1.000, 1.00);
         stateBusy      = gold;
         stateError     = crimson;
         stateIdle      = vec4(0.550, 0.550, 0.620, 1.00);
@@ -278,6 +282,9 @@ vec4 Purple() { return g_palette.purple; }
 vec4 Teal() { return g_palette.teal; }
 vec4 IceBlue() { return g_palette.iceBlue; }
 vec4 ReadyCol() { return g_palette.stateReady; }
+// Header status dot: blue when connected and loaded, red when connected but
+// nothing is loaded, idle grey when offline.
+vec4 ConnectedCol() { return g_palette.stateConnected; }
 vec4 BusyCol() { return g_palette.stateBusy; }
 vec4 ErrorCol() { return g_palette.stateError; }
 vec4 IdleCol() { return g_palette.stateIdle; }

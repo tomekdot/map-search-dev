@@ -103,10 +103,10 @@ vec4 S_AccentTextColour = vec4(0.95, 0.96, 0.98, 1.0);
 bool S_NameColours = true;
 
 [Setting category="Appearance" name="Compact list" description="Hide the map details card so the results table uses the full window width. The details actions stay reachable in a one-line row under the list. Also toggleable from the window toolbar."]
-bool S_CompactList = false;
+bool S_CompactList = true;
 
 [Setting category="Appearance" name="Mini quick panel" description="Show a really small quick panel instead of the dashboard: search, a short map list and the Favourite / Vote set / Vote jump actions. No tabs, header, details card or footer. Also toggleable from the window toolbar; turn it off here when the window is already in mini mode."]
-bool S_MiniMode = false;
+bool S_MiniMode = true;
 
 // --- Advanced -------------------------------------------------------------
 

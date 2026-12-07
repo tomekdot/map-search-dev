@@ -251,6 +251,13 @@ string CurrentServerKey() {
     return "";
 }
 
+// True when the game is actually on a server or channel. A Network object
+// alone is not enough: in the menu the server info exists but is empty, so
+// the login or name must be there too.
+bool OnServer() {
+    return g_serverConnected && (g_serverLogin.Length > 0 || g_serverName.Length > 0);
+}
+
 void LoadServerPlaylist() {
     g_serverInfoFound = false;
     g_serverConnected = false;
