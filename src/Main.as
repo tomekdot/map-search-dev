@@ -2,7 +2,7 @@
 // The window lives in RenderInterface(), because Openplanet suppresses Render()
 // during active driving and the map list is most useful inside a server.
 
-const string PLUGIN_VERSION = "0.1.3-dev";
+const string PLUGIN_VERSION = "0.1.4-dev";
 const string RELOAD_MARKER_NAME = ".agent-reload";
 const string WINDOW_POPUP_ID = "Map Search###mapsearchmodal";
 

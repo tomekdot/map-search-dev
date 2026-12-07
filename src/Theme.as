@@ -123,11 +123,11 @@ class ThemePalette {
         // above stays transparent - only the content panels are opaque.
         panelBg        = vec4(0.000, 0.000, 0.000, 0.85);
         panelBorder    = vec4(1.000, 1.000, 1.000, 0.22);
-        tileBg         = vec4(1.000, 1.000, 1.000, b);
-        tileHover      = vec4(1.000, 1.000, 1.000, b + 0.06f);
-        tileActive     = vec4(1.000, 1.000, 1.000, b + 0.10f);
+        tileBg         = vec4(S_ButtonColour.x, S_ButtonColour.y, S_ButtonColour.z, b);
+        tileHover      = vec4(S_ButtonHoverColour.x, S_ButtonHoverColour.y, S_ButtonHoverColour.z, b + 0.06f);
+        tileActive     = vec4(S_ButtonActiveColour.x, S_ButtonActiveColour.y, S_ButtonActiveColour.z, b + 0.10f);
         tileEdge       = vec4(1.000, 1.000, 1.000, 0.16);
-        text           = vec4(1.000, 1.000, 1.000, 0.98);
+        text           = S_ButtonTextColour;
         textMuted      = vec4(1.000, 1.000, 1.000, 0.50);
         textDisabled   = vec4(1.000, 1.000, 1.000, 0.45);
         gold           = vec4(1.000, 0.860, 0.350, 1.00);
@@ -146,10 +146,10 @@ class ThemePalette {
         checkboxHover  = vec4(1.000, 1.000, 1.000, b + 0.08f);
         checkboxBorder = vec4(1.000, 1.000, 1.000, 0.35);
         onAccent       = vec4(0.060, 0.060, 0.080, 1.00);
-        tabBg          = vec4(1.000, 1.000, 1.000, b);
-        tabActiveBg    = vec4(1.000, 1.000, 1.000, b + 0.10f);
-        tabActiveText  = vec4(1.000, 1.000, 1.000, 0.98);
-        tabHoverBg     = vec4(1.000, 1.000, 1.000, b + 0.04f);
+        tabBg          = vec4(S_ButtonColour.x, S_ButtonColour.y, S_ButtonColour.z, b);
+        tabActiveBg    = vec4(S_ButtonActiveColour.x, S_ButtonActiveColour.y, S_ButtonActiveColour.z, b + 0.10f);
+        tabActiveText  = S_ButtonTextColour;
+        tabHoverBg     = vec4(S_ButtonHoverColour.x, S_ButtonHoverColour.y, S_ButtonHoverColour.z, b + 0.04f);
         tableHeaderBg  = headerBg;
     }
 

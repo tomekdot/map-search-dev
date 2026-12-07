@@ -81,16 +81,16 @@ float S_ButtonOpacity = 0.14f;
 
 // Custom theme only. Theme.as reads these through g_palette, so the pickers
 // change the buttons, rows, tabs and text colour instead of being dead rows.
-[Setting category="Appearance" name="Button colour" description="Custom theme only: button and row base colour." color if="S_Theme Custom"]
+[Setting category="Appearance" name="Button colour" description="Galaxy and Custom themes: button and row base colour." color]
 vec4 S_ButtonColour = vec4(0.11, 0.11, 0.13, 1.0);
 
-[Setting category="Appearance" name="Button hover colour" description="Custom theme only: button and row hover colour." color if="S_Theme Custom"]
+[Setting category="Appearance" name="Button hover colour" description="Galaxy and Custom themes: button and row hover colour." color]
 vec4 S_ButtonHoverColour = vec4(0.17, 0.17, 0.20, 1.0);
 
-[Setting category="Appearance" name="Button active colour" description="Custom theme only: button and row pressed colour." color if="S_Theme Custom"]
+[Setting category="Appearance" name="Button active colour" description="Galaxy and Custom themes: button and row pressed colour." color]
 vec4 S_ButtonActiveColour = vec4(0.22, 0.22, 0.26, 1.0);
 
-[Setting category="Appearance" name="Button text colour" description="Custom theme only: main text colour." color if="S_Theme Custom"]
+[Setting category="Appearance" name="Button text colour" description="Galaxy and Custom themes: main text colour." color]
 vec4 S_ButtonTextColour = vec4(0.93, 0.93, 0.95, 1.0);
 
 [Setting category="Appearance" name="Compact list" description="Hide the map details card so the results table uses the full window width. The details actions stay reachable in a one-line row under the list. Also toggleable from the window toolbar."]
