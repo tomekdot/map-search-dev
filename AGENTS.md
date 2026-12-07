@@ -21,12 +21,18 @@ AngelScript. Sibling projects: `goaladvent-dev`, `event-calendar-dev`.
 
 ## Safety rules
 
-- **Read-only except two narrow writes.** The plugin may set
+- **Read-only except three narrow writes.** The plugin may set
   `CControlListCard.CurrentPage` to walk pages (the original page is restored),
-  and `Vote.as` may call `OnAction()` on exactly two controls: the map cell
-  button and the `ButtonOk` action. It must never touch `ButtonCancel` or
-  `ButtonJumpNow`, never click the same control twice, and must abort when the
+  and `Vote.as` may call `OnAction()` on exactly three controls: the map cell
+  button, the `ButtonOk` action (`Vote set`) and the `ButtonJumpNow` action
+  (`Vote jump`). Both vote actions are the player's own choices, requested from
+  the window with the map already verified. It must never touch
+  `ButtonCancel`, never click the same control twice, and must abort when the
   expected control is missing. Every click is logged.
+- Closing a dialog is allowed only through the menu's own `Back()` action
+  (the same action as ESC, i.e. `ButtonCancel` for the map dialog), and only
+  while the frame identity check proves it is the frame the plugin opened or
+  tracks. Never call generic validate/yes handlers.
 - `CGameMenu.CurrentFocusedControl` is **read-only** in this build
   (`c:1` in `Openplanet4.json`). Assigning to it does not compile, so there is
   no "focus this map" action; do not re-add one.

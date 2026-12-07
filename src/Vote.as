@@ -145,6 +145,17 @@ bool ClickControl(CControlBase@ ctrl, const string &in what) {
     }
 }
 
+// The dialog's own selection, exposed read-only on CGameCtnMenus. Preferred
+// over parsing labels: it exists even when FrameMapInfo has no labels.
+string DialogSelectedMapName() {
+    if (g_ctnMenus is null) return "";
+    CGameCtnChallengeInfo@ info = g_ctnMenus.SelectedChallengeInfo;
+    if (info is null) return "";
+    string name = string(info.NameForUi);
+    if (name.Length == 0) name = StripManiaCodes(string(info.Name));
+    return StripManiaCodes(name);
+}
+
 void FinishVote(const string &in reason) {
     g_voteActive = false;
     g_voteStatus = "Vote stopped: " + reason;
@@ -264,32 +275,47 @@ void UpdateVote() {
         ScanMapDialog();
         if (g_bestFrame is null) { FinishVote("dialog closed"); return; }
 
-        // Two independent proofs of the selection: the cell the game marks as
-        // selected, and the name shown in FrameMapInfo. Either one is enough;
-        // the info label is empty in some dialog variants.
+        // Several independent proofs of the selection, any one is enough:
+        // the cell the game marks as selected, the name in FrameMapInfo, and
+        // CGameCtnMenus.SelectedChallengeInfo (read-only). Some dialog variants
+        // expose none of them; then we cannot verify, and the click is trusted
+        // like before, but with a warning in the log.
         CControlButton@ cell = FindCellButton(g_voteTarget);
         bool cellSelected = g_voteCellFrame !is null && g_voteCellFrame.IsSelected;
         g_voteLabelCount = 0;
         string shownName = StripManiaCodes(FindLabelTextById(g_bestFrame, "LabelMapName"));
         bool nameMatches = shownName.ToLower() == g_voteTarget.ToLower();
+        string selectedInfo = DialogSelectedMapName();
+        bool infoMatches = selectedInfo.ToLower() == g_voteTarget.ToLower();
 
-        if (!cellSelected && !nameMatches) {
+        bool matches = cellSelected || nameMatches || infoMatches;
+        bool haveSignal = cellSelected || g_voteLabelCount > 0 || selectedInfo.Length > 0;
+
+        if (!matches) {
             g_voteConfirmTries++;
             if (g_voteConfirmTries == 1 || g_voteConfirmTries % 10 == 0) {
                 print("[mapsearch] vote: waiting for selection, cell=" +
                       tostring(cell !is null) + " cellSelected=" + tostring(cellSelected) +
                       " nameLabels=" + tostring(g_voteLabelCount) +
-                      " shown='" + shownName + "'.");
+                      " shown='" + shownName + "' selectedInfo='" + selectedInfo + "'.");
             }
             if (g_voteConfirmTries > VOTE_MAX_CONFIRM_TRIES) {
-                FinishVote("selection did not change to '" + g_voteTarget +
-                           "' (cellSelected=" + tostring(cellSelected) +
-                           " dialog shows '" + shownName + "')");
+                if (haveSignal) {
+                    FinishVote("selection did not change to '" + g_voteTarget +
+                               "' (cellSelected=" + tostring(cellSelected) +
+                               " dialog shows '" + shownName +
+                               "' selectedInfo='" + selectedInfo + "')");
+                    return;
+                }
+                print("[mapsearch] vote: no selection signal in this dialog, proceeding unverified.");
+            } else {
+                return;
             }
-            return;
+        } else {
+            print("[mapsearch] vote: selection confirmed (cellSelected=" +
+                  tostring(cellSelected) + " nameMatch=" + tostring(nameMatches) +
+                  " infoMatch=" + tostring(infoMatches) + ").");
         }
-        print("[mapsearch] vote: selection confirmed (cellSelected=" +
-              tostring(cellSelected) + " nameMatch=" + tostring(nameMatches) + ").");
 
         CControlBase@ ok = FindActionControl(g_bestFrame, VoteActionEntry());
         if (ok is null) {

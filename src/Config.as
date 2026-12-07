@@ -83,7 +83,7 @@ string S_MapListFile = "";
 [Setting category="Sources" name="Google Sheet URL" description="Google Sheets link used by Import sheet. Edit, export and gviz links are all accepted and normalized to the CSV endpoint. The sheet must be shared with 'Anyone with the link'."]
 string S_SheetUrl = "";
 
-[Setting category="Sources" name="Sheet column" description="0 = auto: use the 'Map name' header when the sheet has one, otherwise the first non-empty cell. 1 or more = that column number (1 = first column), which wins over the header detection."]
+[Setting category="Sources" name="Sheet column" description="0 = auto: use the 'Map name' header when the sheet has one, otherwise the first non-empty cell. 1 or more = that column number (1 = first column), which wins over the header detection." min=0 max=40]
 int S_SheetColumn = 0;
 
 [Setting category="Advanced" name="Debug logging" description="Print a one-line scan summary to the Openplanet log whenever the result changes."]

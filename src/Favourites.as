@@ -86,7 +86,3 @@ void ToggleFavourite(const string &in nameLower) {
     else g_favourites[nameLower] = true;
     SaveFavourites();
 }
-
-int FavouriteCount() {
-    return int(g_favourites.GetKeys().Length);
-}

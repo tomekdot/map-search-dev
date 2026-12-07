@@ -124,6 +124,19 @@ void StartOpenUnwind(const string &in reason) {
     g_openStep = 5;
 }
 
+// On failure, print what the game actually put on screen: the frame id and a
+// bounded control dump. Without it the log only says "did not appear", which
+// cannot tell a wrong callback from a wrong menu.
+void DumpOpenFailure(CGameMenu@ dialogs) {
+    if (dialogs is null) return;
+    print("[mapsearch] open dialog: no map list, current frame " +
+          FrameTag(dialogs.CurrentFrame) + ".");
+    if (dialogs.CurrentFrame is null) return;
+    g_dumpLines = 0;
+    DumpControlTree(dialogs.CurrentFrame, 0);
+    print("[mapsearch] open dialog: dump end, " + tostring(g_dumpLines) + " controls.");
+}
+
 void UpdateOpenDialog() {
     if (g_openStep == 0) return;
     uint64 now = Time::Now;
@@ -222,6 +235,7 @@ void UpdateOpenDialog() {
         }
         g_openTries++;
         if (g_openTries > 12) {
+            DumpOpenFailure(dialogs);
             StartOpenUnwind("the map list did not appear");
         }
         return;
