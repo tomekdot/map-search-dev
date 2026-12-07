@@ -7,7 +7,7 @@ A searchable view over the map pool of the current server or channel in ManiaPla
 ![Status: v0.1.5-dev](https://img.shields.io/badge/status-v0.1.5--dev-yellow)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-![Map Search window in server mode](docs/img/window-server.png)
+![Map Search quick panel over the SELECT NEXT MAP dialog](docs/img/window-server.webp)
 
 **Install:** copy the `map-search-dev` folder into `Openplanet4\Plugins`, enable developer mode, then press <kbd>Alt</kbd>+<kbd>M</kbd> in game. Details in [Quick start](#quick-start).
 
