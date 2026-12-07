@@ -284,9 +284,15 @@ void DrawHeaderCard() {
         vec2 start = UI::GetCursorScreenPos();
 
         // One low row. The window title already says "Map Search", so the
-        // tagline is the main text and the chip carries the live state.
+        // header carries the live context: which mode is active and how many
+        // maps it has, two-toned instead of one grey sentence.
         UI::PushFontSize(FS_BODY);
-        TextTone(TextMain(), "server playlist or local map pool");
+        TextTone(TextMain(),
+                 S_SourceMode == SOURCE_LOCAL_POOL ? "Local map pool" : "Server playlist");
+        UI::PopFontSize();
+        UI::SameLine(0, SP_S);
+        UI::PushFontSize(FS_LABEL);
+        TextTone(TextMuted(), tostring(g_entries.Length) + " maps");
         UI::PopFontSize();
 
         // The mode chip would repeat the active tab, so it is dropped and only

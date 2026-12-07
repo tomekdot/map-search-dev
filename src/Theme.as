@@ -9,7 +9,7 @@
 // Glass     - transparent window with frosted controls; the list and details
 //             cards keep a readable dark panel while the window chrome stays
 //             transparent.
-// Black     - pure black shell; buttons, rows and text come from the button
+// Custom    - pure black shell; buttons, rows and text come from the button
 //             colour pickers in Config.as.
 //
 // Contrast on the panels (WCAG): content text >= 4.5:1, helper labels >= 3:1.
@@ -154,8 +154,8 @@ class ThemePalette {
     }
 
     // Pure black shell. Every button, row, tab and text colour comes from the
-    // Black-only pickers, so those settings are never dead.
-    void SetBlack() {
+    // Custom-only pickers, so those settings are never dead.
+    void SetCustom() {
         windowBg       = vec4(0.000, 0.000, 0.000, 1.00);
         containerBg    = vec4(0.000, 0.000, 0.000, 1.00);
         headerBg       = vec4(0.020, 0.020, 0.020, 1.00);
@@ -225,7 +225,7 @@ ThemePalette g_palette;
 
 bool ClassicTheme() { return S_Theme == UiTheme::Classic; }
 bool GlassTheme() { return S_Theme == UiTheme::Glass; }
-bool BlackTheme() { return S_Theme == UiTheme::Black; }
+bool CustomTheme() { return S_Theme == UiTheme::Custom; }
 
 float GlassAlpha() {
     float a = S_GlassOpacity;
@@ -244,7 +244,7 @@ float ButtonAlpha() {
 void RefreshPalette() {
     if (GlassTheme()) g_palette.SetTransparentGlass();
     else if (ClassicTheme()) g_palette.SetClassic();
-    else if (BlackTheme()) g_palette.SetBlack();
+    else if (CustomTheme()) g_palette.SetCustom();
     else g_palette.SetDashboard();
 }
 

@@ -21,14 +21,16 @@ AngelScript. Sibling projects: `goaladvent-dev`, `event-calendar-dev`.
 
 ## Safety rules
 
-- **Read-only except three narrow writes.** The plugin may set
-  `CControlListCard.CurrentPage` to walk pages (the original page is restored),
-  and `Vote.as` may call `OnAction()` on exactly three controls: the map cell
-  button, the `ButtonOk` action (`Vote set`) and the `ButtonJumpNow` action
-  (`Vote jump`). Both vote actions are the player's own choices, requested from
-  the window with the map already verified. It must never touch
-  `ButtonCancel`, never click the same control twice, and must abort when the
-  expected control is missing. Every click is logged.
+- **Read-only except narrow writes.** The plugin may set
+  `CControlListCard.CurrentPage` to walk pages (the original page is restored).
+  `OnAction()` is allowed only in `Vote.as` (the map cell button, `ButtonOk`,
+  `ButtonJumpNow`) and in the opener's `ClickVerifiedGoToMapAction()` in
+  `Main.as` for the verified `CallVote go to map` action, never on Cancel or on
+  an unverified control. The opener may click that one control only after the
+  live `CGameControlCardGeneric` entry string (`StrInt1`) was matched, one
+  click per control, and it must abort when the expected control is missing.
+  The vote actions are the player's own choices, requested from the window
+  with the map already verified. Every click is logged.
 - Closing a dialog is allowed only through the menu's own `Back()` action
   (the same action as ESC, i.e. `ButtonCancel` for the map dialog), and only
   while the frame identity check proves it is the frame the plugin opened or

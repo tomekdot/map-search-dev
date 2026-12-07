@@ -2,7 +2,7 @@
 // The window lives in RenderInterface(), because Openplanet suppresses Render()
 // during active driving and the map list is most useful inside a server.
 
-const string PLUGIN_VERSION = "0.1.1-dev";
+const string PLUGIN_VERSION = "0.1.2-dev";
 const string RELOAD_MARKER_NAME = ".agent-reload";
 const string WINDOW_POPUP_ID = "Map Search###mapsearchmodal";
 
@@ -65,9 +65,18 @@ void ToggleMapSearchWindow() {
 }
 
 // Opens the in-game SELECT NEXT MAP dialog through the game's own menu
-// callbacks, one step per settle period:
+// callbacks, one step per settle period.
+//
+// Path A (vote):
 //   1 ShowMenu(InGameDialogs) -> 2 DialogInGameMenu_OnAdvanced
 //   -> 3 DialogInGameMenuAdvanced_OnVote -> 4 wait until the list appears
+//
+// Path B (server settings, only when path A produced no map list):
+//   6 ShowMenu(InGameDialogs) -> 7 DialogInGameMenu_OnServerSettings
+//   -> 8 find the CGameControlCardGeneric whose live entry string contains
+//        "go to map" (the game's own CallVote action), click its button once
+//   -> 4 wait until the list appears
+//
 // Every step is logged, and the sequence stops when a step throws. Once the
 // list appears the plugin remembers that it opened the dialog, so it can close
 // it again after the page scan.
@@ -79,6 +88,10 @@ void ToggleMapSearchWindow() {
 // dialog the user had open before us.
 const int OPEN_SETTLE_MS = 250;
 const int OPEN_MAX_BACKS = 3;
+const int OPEN_MAX_LIST_TRIES = 12;
+const int OPEN_MAX_CARD_TRIES = 12;
+// The game's own action string on the ButtonChangeMap card (Stack: StrInt1).
+const string GO_TO_MAP_MATCH = "go to map";
 int g_openStep = 0;
 int g_openTries = 0;
 uint64 g_openLastMs = 0;
@@ -87,8 +100,25 @@ bool g_openOriginalKnown = false;
 CGameMenuFrame@ g_openStepFrame = null;
 bool g_openPendingCheck = false;
 int g_openBacks = 0;
+// Path B bookkeeping: at most one server settings attempt per opener run.
+bool g_openServerPathPending = false;
+bool g_openServerPathStarted = false;
+// The verified card click: at most one control per opener run.
+CGameControlCardGeneric@ g_openCard = null;
+CControlButton@ g_openCardButton = null;
+string g_openCardEntry = "";
+string g_openCardEntryField = "";
+CControlBase@ g_openClickedCtl = null;
+int g_openScanBudget = 0;
 
 void OpenMapDialog() {
+    // Menu automation is opt-in: driving the game menu can leave it half-open
+    // and break ESC in this build (ShowMenu does not open a menu when none is
+    // shown, verified in the log). Without the setting Alt+V only explains.
+    if (!S_MenuAutomation) {
+        print("[mapsearch] open dialog: menu automation is off; open SELECT NEXT MAP with the game menu.");
+        return;
+    }
     if (g_listCard !is null) {
         print("[mapsearch] open dialog: the map list is already open.");
         return;
@@ -105,6 +135,13 @@ void OpenMapDialog() {
     @g_openStepFrame = null;
     g_openPendingCheck = false;
     g_openBacks = 0;
+    g_openServerPathPending = false;
+    g_openServerPathStarted = false;
+    @g_openCard = null;
+    @g_openCardButton = null;
+    g_openCardEntry = "";
+    g_openCardEntryField = "";
+    @g_openClickedCtl = null;
     print("[mapsearch] open dialog: start.");
 }
 
@@ -135,6 +172,123 @@ void DumpOpenFailure(CGameMenu@ dialogs) {
     g_dumpLines = 0;
     DumpControlTree(dialogs.CurrentFrame, 0);
     print("[mapsearch] open dialog: dump end, " + tostring(g_dumpLines) + " controls.");
+}
+
+bool ContainsGoToMap(const string &in text) {
+    return text.ToLower().Contains(GO_TO_MAP_MATCH);
+}
+
+CControlEntry@ FindEntryControl(CControlBase@ node) {
+    if (node is null) return null;
+    CControlEntry@ entry = cast<CControlEntry>(node);
+    if (entry !is null) return entry;
+    CControlContainer@ container = cast<CControlContainer>(node);
+    if (container is null) return null;
+    for (uint i = 0; i < container.Childs.Length; i++) {
+        CControlEntry@ found = FindEntryControl(container.Childs[i]);
+        if (found !is null) return found;
+    }
+    return null;
+}
+
+// The clickable button inside the card. ButtonCancel is skipped by name: the
+// opener must never press it, even when it is the only button in the card.
+CControlButton@ FindCardButton(CControlBase@ node) {
+    if (node is null) return null;
+    CControlButton@ button = cast<CControlButton>(node);
+    if (button !is null) {
+        if (button.Nod !is null && button.Nod.IdName == "ButtonCancel") return null;
+        return button;
+    }
+    CControlContainer@ container = cast<CControlContainer>(node);
+    if (container is null) return null;
+    for (uint i = 0; i < container.Childs.Length; i++) {
+        CControlButton@ found = FindCardButton(container.Childs[i]);
+        if (found !is null) return found;
+    }
+    return null;
+}
+
+// Walks the open frame and remembers the first card whose live entry string
+// says "go to map". StrInt1 is the documented field (Nod Explorer shows it as
+// EntryString1, Stack: StrInt1); Str1 and an inner CControlEntry are only
+// fallbacks for another dialog variant. The field that matched is kept so the
+// log says exactly what was verified before the click.
+void FindGoToMapCard(CControlBase@ node, int depth) {
+    if (node is null || g_openCardButton !is null) return;
+    if (depth > MAX_CONTROL_DEPTH || g_openScanBudget <= 0) return;
+    g_openScanBudget--;
+
+    CGameControlCardGeneric@ card = cast<CGameControlCardGeneric>(node);
+    if (card !is null) {
+        string entry = string(card.StrInt1);
+        string field = "StrInt1";
+        if (entry.Length == 0) {
+            entry = string(card.Str1);
+            field = "Str1";
+        }
+        if (entry.Length == 0) {
+            CControlEntry@ innerEntry = FindEntryControl(card);
+            if (innerEntry !is null) {
+                entry = string(innerEntry.String);
+                field = "CControlEntry.String";
+            }
+        }
+        if (ContainsGoToMap(entry)) {
+            CControlButton@ button = FindCardButton(card);
+            if (button !is null) {
+                @g_openCard = card;
+                @g_openCardButton = button;
+                g_openCardEntry = entry;
+                g_openCardEntryField = field;
+                return;
+            }
+        }
+    }
+
+    CControlContainer@ container = cast<CControlContainer>(node);
+    if (container is null) return;
+    for (uint i = 0; i < container.Childs.Length; i++) {
+        FindGoToMapCard(container.Childs[i], depth + 1);
+    }
+}
+
+// The opener's only OnAction() call site. It runs only on the button of a card
+// whose live entry string was just matched against "go to map", never on
+// ButtonCancel, and never twice on the same control.
+bool ClickVerifiedGoToMapAction(CControlBase@ button, const string &in entry) {
+    if (button is null) {
+        print("[mapsearch] open dialog: no button to click.");
+        return false;
+    }
+    if (!ContainsGoToMap(entry)) {
+        print("[mapsearch] open dialog: refusing to click, entry '" + entry +
+              "' is not the go to map action.");
+        return false;
+    }
+    string idName = "";
+    if (button.Nod !is null) idName = button.Nod.IdName;
+    if (idName == "ButtonCancel") {
+        print("[mapsearch] open dialog: refusing to click ButtonCancel.");
+        return false;
+    }
+    if (g_openClickedCtl is button) {
+        print("[mapsearch] open dialog: refusing to click the same control twice.");
+        return false;
+    }
+    if (idName.Length == 0) {
+        print("[mapsearch] open dialog: button has no Nod id; the verified card entry is the only proof.");
+    }
+    try {
+        button.OnAction();
+    } catch {
+        print("[mapsearch] open dialog: OnAction threw on '" + idName + "'.");
+        return false;
+    }
+    @g_openClickedCtl = button;
+    print("[mapsearch] open dialog: clicked '" + idName +
+          "' for the verified go to map action (entry='" + entry + "').");
+    return true;
 }
 
 void UpdateOpenDialog() {
@@ -227,6 +381,10 @@ void UpdateOpenDialog() {
     }
 
     if (g_openStep == 4) {
+        // Keep the dialog handles fresh even while the window is hidden: the
+        // 3 s refresh in RenderInterface only runs while the window is shown.
+        // Skipped while a page scan or vote holds those same handles.
+        if (!g_pageScanActive && !g_voteActive) ScanMapDialog();
         if (g_listCard !is null) {
             print("[mapsearch] open dialog: map list appeared.");
             g_dialogOpenedByUs = true;
@@ -234,15 +392,36 @@ void UpdateOpenDialog() {
             return;
         }
         g_openTries++;
-        if (g_openTries > 12) {
+        if (g_openTries > OPEN_MAX_LIST_TRIES) {
             DumpOpenFailure(dialogs);
-            StartOpenUnwind("the map list did not appear");
+            if (!g_openServerPathPending) {
+                g_openServerPathPending = true;
+                print("[mapsearch] open dialog: the vote path produced no map list, " +
+                      "trying the server settings path after unwinding.");
+                StartOpenUnwind("the vote path produced no map list");
+            } else {
+                StartOpenUnwind("the map list did not appear");
+            }
         }
         return;
     }
 
     if (g_openStep == 5) {
         if (dialogs.CurrentFrame is g_openOriginalFrame) {
+            // "null is null" is not proof that the menu was restored: when
+            // ShowMenu opened nothing, there is nothing to unwind or to build on.
+            if (g_openOriginalFrame is null && g_openBacks == 0) {
+                print("[mapsearch] open dialog: nothing was opened (frame is still null), stopping.");
+                g_openStep = 0;
+                return;
+            }
+            if (g_openServerPathPending && !g_openServerPathStarted) {
+                g_openServerPathStarted = true;
+                print("[mapsearch] open dialog: back at the original frame, " +
+                      "starting the server settings path.");
+                g_openStep = 6;
+                return;
+            }
             print("[mapsearch] open dialog: back at the original frame, unwind done.");
             g_openStep = 0;
             return;
@@ -267,6 +446,80 @@ void UpdateOpenDialog() {
         }
         return;
     }
+
+    if (g_openStep == 6) {
+        // The menu is usually still open after the unwind, so ShowMenu may not
+        // change the frame; this step deliberately has no pending check.
+        bool ok = false;
+        try {
+            app.ShowMenu(dialogs);
+            ok = true;
+        } catch {
+            ok = false;
+        }
+        LogOpenStep("show menu (server path)", ok);
+        if (!ok) { StartOpenUnwind("show menu failed on the server path"); return; }
+        g_openStep = 7;
+        return;
+    }
+
+    if (g_openStep == 7) {
+        @g_openStepFrame = dialogs.CurrentFrame;
+        bool ok = false;
+        try {
+            g_ctnMenus.DialogInGameMenu_OnServerSettings();
+            ok = true;
+        } catch {
+            ok = false;
+        }
+        LogOpenStep("server settings", ok);
+        if (!ok) { StartOpenUnwind("server settings failed"); return; }
+        g_openPendingCheck = true;
+        g_openTries = 0;
+        g_openStep = 8;
+        return;
+    }
+
+    // Path B's click. The card is located by its live entry string, not by a
+    // translated caption or a remembered pointer, and the click itself goes
+    // through ClickVerifiedGoToMapAction().
+    if (g_openStep == 8) {
+        if (dialogs.CurrentFrame is null) {
+            StartOpenUnwind("the server settings frame is gone");
+            return;
+        }
+        g_openScanBudget = MAX_CONTROLS;
+        @g_openCard = null;
+        @g_openCardButton = null;
+        g_openCardEntry = "";
+        g_openCardEntryField = "";
+        FindGoToMapCard(dialogs.CurrentFrame, 0);
+
+        if (g_openCardButton is null) {
+            g_openTries++;
+            if (g_openTries <= 3 || g_openTries % 4 == 0) {
+                print("[mapsearch] open dialog: no go to map card yet, try " +
+                      tostring(g_openTries) + " / " + tostring(OPEN_MAX_CARD_TRIES) + ".");
+            }
+            if (g_openTries > OPEN_MAX_CARD_TRIES) {
+                DumpOpenFailure(dialogs);
+                StartOpenUnwind("the go to map card did not appear");
+            }
+            return;
+        }
+
+        print("[mapsearch] open dialog: go to map card found, " +
+              g_openCardEntryField + "='" + g_openCardEntry + "'.");
+        if (!ClickVerifiedGoToMapAction(g_openCardButton, g_openCardEntry)) {
+            StartOpenUnwind("the go to map card could not be clicked");
+            return;
+        }
+        // The click should open the map list; step 4 waits for it and gives up
+        // for good when it does not appear (the server path is not retried).
+        g_openTries = 0;
+        g_openStep = 4;
+        return;
+    }
 }
 
 // Press edges only: UI::IsKeyPressed is true on the frame a key goes down, so
@@ -279,12 +532,23 @@ void HandleHotkeys() {
 }
 
 void RenderMenu() {
-    if (UI::MenuItem("Map Search", "", S_ShowWindow)) S_ShowWindow = !S_ShowWindow;
-    UI::SetItemTooltip("Search the map pool of the current server or channel.");
+    // When the entry is in the main menu bar, do not repeat it in the
+    // Openplanet dropdown (same rule as event-calendar-dev).
+    if (!S_ShowInMainMenu) {
+        if (UI::MenuItem(Icons::MapO + " Map Search", "", S_ShowWindow)) S_ShowWindow = !S_ShowWindow;
+        UI::SetItemTooltip("Search the map pool of the current server or channel.");
+    }
     if (UI::MenuItem("Open map dialog")) OpenMapDialog();
     UI::SetItemTooltip("Open the in-game SELECT NEXT MAP dialog.");
     if (UI::MenuItem("About & Support", "", S_ShowAbout)) S_ShowAbout = !S_ShowAbout;
     UI::SetItemTooltip("Version, author and support links.");
+}
+
+// Entry in Openplanet's main menu bar (like "Event Calendar").
+void RenderMenuMain() {
+    if (!S_ShowInMainMenu) return;
+    if (UI::MenuItem(Icons::MapO + " Map Search", "", S_ShowWindow)) S_ShowWindow = !S_ShowWindow;
+    UI::SetItemTooltip("Search the map pool of the current server or channel.");
 }
 
 // --- cover mode -----------------------------------------------------------
@@ -403,12 +667,16 @@ void RenderMapSearchWindow() {
             UI::SetNextWindowPos(int(rect.x), int(rect.y), UI::Cond::Always);
             UI::SetNextWindowSize(int(rect.z), int(rect.w), UI::Cond::Always);
         } else {
-            // Resolution-independent fallback: fill the game viewport. The
-            // dialog rect is not usable in this build (BoxMin/BoxMax read -1),
-            // and a fixed 720x540 window would not cover it on other screens.
-            float margin = 8.0f;
-            float w = float(Display::GetWidth()) - 2.0f * margin;
-            float h = float(Display::GetHeight()) - 2.0f * margin;
+            // Resolution-independent fallback: fill the whole game viewport.
+            // The dialog rect is not usable in this build (BoxMin/BoxMax read -1).
+            // Display:: gives pixels, while window coordinates are in overlay
+            // units, so the pixel size is divided by UI::GetScale() (e.g. 0.85):
+            // without that the cover only filled 85% of the screen.
+            float scale = UI::GetScale();
+            if (scale <= 0.01f) scale = 1.0f;
+            float margin = 0.0f;
+            float w = float(Display::GetWidth()) / scale;
+            float h = float(Display::GetHeight()) / scale;
             if (w < 320.0f) w = 320.0f;
             if (h < 240.0f) h = 240.0f;
             UI::SetNextWindowPos(int(margin), int(margin), UI::Cond::Always);

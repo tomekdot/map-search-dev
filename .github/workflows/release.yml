@@ -1,0 +1,53 @@
+name: Build and publish plugin package
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check tag matches info.toml
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          FILE=$(grep -E '^version *=' info.toml | head -n1 | sed -E 's/.*"(.*)".*/\1/')
+          echo "tag=$TAG info.toml=$FILE"
+          if [ "$TAG" != "$FILE" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match info.toml version ${FILE}"
+            exit 1
+          fi
+
+      - name: Build map-search-dev.op
+        run: zip -r map-search-dev.op info.toml README.md LICENSE src docs
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PREV=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          {
+            echo "**Map Search ${GITHUB_REF_NAME}**"
+            echo
+            if [ -n "$PREV" ]; then
+              git log --pretty=format:'- %s' "${PREV}..${GITHUB_REF_NAME}"
+              echo
+              echo
+              echo "[Full Changelog: ${PREV}...${GITHUB_REF_NAME}](https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${GITHUB_REF_NAME})"
+            else
+              git log --pretty=format:'- %s' "${GITHUB_REF_NAME}"
+            fi
+          } > release_notes.md
+          gh release create "${GITHUB_REF_NAME}" map-search-dev.op \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Map Search ${GITHUB_REF_NAME}" \
+            --notes-file release_notes.md

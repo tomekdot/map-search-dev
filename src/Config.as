@@ -19,10 +19,10 @@ const int SOURCE_LOCAL_POOL = 1;
 //   Classic   - stock Openplanet look.
 //   Dashboard - dark matte shell (default).
 //   Glass     - transparent window with frosted controls.
-//   Black     - pure black shell, driven by the button colour pickers below.
-enum UiTheme { Classic, Dashboard, Glass, Black }
+//   Custom    - pure black shell, driven by the button colour pickers below.
+enum UiTheme { Classic, Dashboard, Glass, Custom }
 
-[Setting category="Appearance" name="UI Theme" description="Classic matches the stock Openplanet look. Dashboard is a dark matte shell. Glass makes the window transparent; the two opacity sliders below only apply to Glass. Black is a pure black shell with configurable button colours."]
+[Setting category="Appearance" name="UI Theme" description="Classic matches the stock Openplanet look. Dashboard is a dark matte shell. Glass makes the window transparent; the two opacity sliders below only apply to Glass. Custom is a pure black shell with configurable button colours."]
 UiTheme S_Theme = UiTheme::Dashboard;
 
 [Setting category="Appearance" name="Glass Opacity" description="Glass theme only: window tint strength. Lower values let more of the game show through." min=0.15 max=0.80 if="S_Theme Glass"]
@@ -31,18 +31,18 @@ float S_GlassOpacity = 0.45f;
 [Setting category="Appearance" name="Button opacity" description="Glass theme only: frost strength of buttons, tabs and rows." min=0.05 max=0.60 if="S_Theme Glass"]
 float S_ButtonOpacity = 0.25f;
 
-// Black theme only. Theme.as reads these through g_palette, so the pickers
+// Custom theme only. Theme.as reads these through g_palette, so the pickers
 // change the buttons, rows, tabs and text colour instead of being dead rows.
-[Setting category="Appearance" name="Button colour" description="Black theme only: button and row base colour." color if="S_Theme Black"]
+[Setting category="Appearance" name="Button colour" description="Custom theme only: button and row base colour." color if="S_Theme Custom"]
 vec4 S_ButtonColour = vec4(0.11, 0.11, 0.13, 1.0);
 
-[Setting category="Appearance" name="Button hover colour" description="Black theme only: button and row hover colour." color if="S_Theme Black"]
+[Setting category="Appearance" name="Button hover colour" description="Custom theme only: button and row hover colour." color if="S_Theme Custom"]
 vec4 S_ButtonHoverColour = vec4(0.17, 0.17, 0.20, 1.0);
 
-[Setting category="Appearance" name="Button active colour" description="Black theme only: button and row pressed colour." color if="S_Theme Black"]
+[Setting category="Appearance" name="Button active colour" description="Custom theme only: button and row pressed colour." color if="S_Theme Custom"]
 vec4 S_ButtonActiveColour = vec4(0.22, 0.22, 0.26, 1.0);
 
-[Setting category="Appearance" name="Button text colour" description="Black theme only: main text colour." color if="S_Theme Black"]
+[Setting category="Appearance" name="Button text colour" description="Custom theme only: main text colour." color if="S_Theme Custom"]
 vec4 S_ButtonTextColour = vec4(0.93, 0.93, 0.95, 1.0);
 
 [Setting category="Appearance" name="Compact list" description="Hide the map details card so the results table uses the full window width. The details actions stay reachable in a one-line row under the list. Also toggleable from the window toolbar."]
@@ -50,6 +50,9 @@ bool S_CompactList = false;
 
 [Setting category="General" name="Show window" description="Show the Map Search window. Also toggleable from the Openplanet menu."]
 bool S_ShowWindow = false;
+
+[Setting category="General" name="Show in main menu" description="Add a Map Search entry to Openplanet's main menu bar, like Event Calendar does. Off keeps it in the Openplanet menu only."]
+bool S_ShowInMainMenu = true;
 
 [Setting category="General" name="Open on start" description="Open the Map Search window when the plugin loads."]
 bool S_ShowOnStart = false;
@@ -91,6 +94,13 @@ bool S_Debug = false;
 
 [Setting category="Advanced" name="Show advanced settings" description="Show developer tools in the Map Search window, such as the Dump dialog button."]
 bool S_Advanced = false;
+
+// Menu automation is experimental: in this build ShowMenu(InGameDialogs) does
+// not open a menu when none is shown, and a half-opened menu stack can break the
+// game's own ESC handling. Off by default, so Alt+V never touches the game
+// unless the user opts in.
+[Setting category="Advanced" name="Experimental menu automation" description="Let Alt+V drive the game menu to open the map dialog. Off by default: in this build it can leave the menu stack half-open and break ESC. Open SELECT NEXT MAP with the game menu instead."]
+bool S_MenuAutomation = false;
 
 [Setting category="About" name="About & Support window" description="Show the About & Support window with version, author and support links."]
 bool S_ShowAbout = false;
