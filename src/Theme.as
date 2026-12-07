@@ -64,6 +64,8 @@ class ThemePalette {
     vec4 checkboxHover;
     vec4 checkboxBorder;
     vec4 onAccent;     // text on a filled accent (primary) button
+    vec4 accent;       // primary fill (set next / scan pages)
+    vec4 accentText;   // label on the accent, contrast-checked
     vec4 tabBg;
     vec4 tabActiveBg;
     vec4 tabActiveText;
@@ -104,6 +106,8 @@ class ThemePalette {
         checkboxHover  = tileHover;
         checkboxBorder = vec4(0.240, 0.240, 0.300, 1.00);
         onAccent       = vec4(0.060, 0.060, 0.080, 1.00);
+        accent         = gold;
+        accentText     = onAccent;
         tabBg          = vec4(0.000, 0.000, 0.000, 0.55);
         tabActiveBg    = vec4(0.950, 0.950, 0.970, 1.00);
         tabActiveText  = vec4(0.060, 0.060, 0.080, 1.00);
@@ -146,6 +150,8 @@ class ThemePalette {
         checkboxHover  = vec4(1.000, 1.000, 1.000, b + 0.08f);
         checkboxBorder = vec4(1.000, 1.000, 1.000, 0.35);
         onAccent       = vec4(0.060, 0.060, 0.080, 1.00);
+        accent         = S_AccentColour;
+        accentText     = S_AccentTextColour;
         tabBg          = vec4(S_ButtonColour.x, S_ButtonColour.y, S_ButtonColour.z, b);
         tabActiveBg    = vec4(S_ButtonActiveColour.x, S_ButtonActiveColour.y, S_ButtonActiveColour.z, b + 0.10f);
         tabActiveText  = S_ButtonTextColour;
@@ -185,6 +191,8 @@ class ThemePalette {
         checkboxHover  = tileHover;
         checkboxBorder = tileEdge;
         onAccent       = vec4(0.060, 0.060, 0.080, 1.00);
+        accent         = S_AccentColour;
+        accentText     = S_AccentTextColour;
         tabBg          = vec4(0.000, 0.000, 0.000, 0.70);
         tabActiveBg    = S_ButtonActiveColour;
         tabActiveText  = S_ButtonTextColour;
@@ -334,16 +342,36 @@ void PopDashboardStyle() {
 // One context has at most one Primary action; everything else is Secondary or
 // Ghost. Every helper balances its own pushes on the single return path.
 
-// Filled accent button. The label uses the on-accent colour: white text on the
-// gold fill measures 1.4:1, the dark label 12.8:1.
+// Perceived brightness and a matching readable label. The accent is user
+// configurable, so the label cannot be a fixed colour: a light fill gets dark
+// text, a dark fill gets white text.
+float Brightness(vec4 c) {
+    return 0.299f * c.x + 0.587f * c.y + 0.114f * c.z;
+}
+
+vec4 TextOn(vec4 bg) {
+    if (Brightness(bg) > 0.55f) return vec4(0.06f, 0.06f, 0.08f, 1.0f);
+    return vec4(0.97f, 0.97f, 0.99f, 1.0f);
+}
+
+bool LowContrast(vec4 a, vec4 b) {
+    float d = Brightness(a) - Brightness(b);
+    if (d < 0) d = -d;
+    return d < 0.40f;
+}
+
+// Filled accent button. The configured accent text is kept when it contrasts
+// with the fill, otherwise the readable alternative is used.
 bool PrimaryButton(const string &in label, vec4 accent, vec2 size = vec2(0, 0)) {
     if (ClassicTheme()) return UI::Button(label, size);
+    vec4 labelCol = g_palette.accentText;
+    if (LowContrast(accent, labelCol)) labelCol = TextOn(accent);
     UI::PushStyleVar(UI::StyleVar::FrameBorderSize, 1.0f);
     UI::PushStyleColor(UI::Col::Border, accent);
     UI::PushStyleColor(UI::Col::Button, accent);
     UI::PushStyleColor(UI::Col::ButtonHovered, MixCol(accent, TextMain(), 0.18f));
     UI::PushStyleColor(UI::Col::ButtonActive, MixCol(accent, g_palette.containerBg, 0.25f));
-    UI::PushStyleColor(UI::Col::Text, g_palette.onAccent);
+    UI::PushStyleColor(UI::Col::Text, labelCol);
     bool clicked = UI::Button(label, size);
     UI::PopStyleColor(5);
     UI::PopStyleVar();
@@ -397,7 +425,7 @@ bool ActionButton(const string &in label, bool enabled, const string &in reason,
     UI::PushStyleVar(UI::StyleVar::DisabledAlpha, 0.45f);
     UI::BeginDisabled(!enabled);
     bool clicked = false;
-    if (level == ButtonLevel::Primary) clicked = PrimaryButton(label, Gold(), size);
+    if (level == ButtonLevel::Primary) clicked = PrimaryButton(label, g_palette.accent, size);
     else if (level == ButtonLevel::Ghost) clicked = GhostButton(label, size);
     else clicked = SecondaryButton(label, size);
     UI::EndDisabled();

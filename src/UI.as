@@ -771,6 +771,16 @@ void DrawResultsList(float width, float height) {
                         DrawFavouriteDot(IsFavourite(entry.nameLower));
                         UI::TableSetColumnIndex(1);
                         UI::PushID(row);
+                        // Keep the Selectable for click / double-click /
+                        // selection, but when ManiaPlanet colours are on, make
+                        // its plain label transparent and paint the coloured
+                        // name over the same row: same glyphs, same width, so
+                        // the overlay covers the hidden label exactly. The
+                        // clip rect stops it at this cell's edge, never in the
+                        // AUTHOR column.
+                        bool colourName = S_NameColours && entry.rawName.Length > 0;
+                        float nameW = UI::GetContentRegionAvail().x;
+                        if (colourName) UI::PushStyleColor(UI::Col::Text, NoColour());
                         // Voting stays an explicit action: a single click only
                         // selects, a double click or Enter votes.
                         if (UI::Selectable(entry.name, selected,
@@ -778,7 +788,17 @@ void DrawResultsList(float width, float height) {
                             g_selectedName = entry.name;
                             if (UI::IsMouseDoubleClicked(UI::MouseButton::Left)) TryVoteSelected();
                         }
+                        if (colourName) UI::PopStyleColor();
+                        vec4 rowRect = UI::GetItemRect();
                         UI::PopID();
+                        if (colourName) {
+                            UI::SameLine(0, 0);
+                            UI::SetCursorScreenPos(vec2(rowRect.x, rowRect.y));
+                            UI::GetWindowDrawList().PushClipRect(
+                                vec4(rowRect.x, rowRect.y, nameW, rowRect.w), true);
+                            DrawMpName(entry.rawName, TextMain());
+                            UI::GetWindowDrawList().PopClipRect();
+                        }
                         if (!g_anyAuthor) continue;
                         UI::TableSetColumnIndex(2);
                         UI::PushFontSize(FS_BODY);
@@ -823,7 +843,8 @@ void DetailRowMp(const string &in label, const string &in raw, const vec4 &in fa
     UI::PushFontSize(FS_BODY);
     if (raw.Length > 0) {
         string plain = StripManiaCodes(raw);
-        if (UI::MeasureString(plain, null, FS_BODY).x <= UI::GetContentRegionAvail().x) {
+        if (S_NameColours &&
+            UI::MeasureString(plain, null, FS_BODY).x <= UI::GetContentRegionAvail().x) {
             DrawMpName(raw, fallback);
         } else {
             UI::TextWrapped(plain);
@@ -952,7 +973,7 @@ void DrawDetailsCard(float width, float height) {
             UI::PushFontSize(FS_TITLE);
             // Coloured spans need the raw name; a name too wide for the card
             // falls back to wrapped plain text so nothing is clipped.
-            if (sel.rawName.Length > 0 &&
+            if (S_NameColours && sel.rawName.Length > 0 &&
                 UI::MeasureString(sel.name, null, FS_TITLE).x <= UI::GetContentRegionAvail().x) {
                 DrawMpName(sel.rawName, TextMain());
             } else {

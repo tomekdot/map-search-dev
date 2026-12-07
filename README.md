@@ -4,7 +4,7 @@ A searchable view over the map pool of the current server or channel in ManiaPla
 
 ![ManiaPlanet 4](https://img.shields.io/badge/ManiaPlanet-4-informational)
 ![Openplanet 1.29](https://img.shields.io/badge/Openplanet-1.29-informational)
-![Status: v0.1.4-dev](https://img.shields.io/badge/status-v0.1.4--dev-yellow)
+![Status: v0.1.5-dev](https://img.shields.io/badge/status-v0.1.5--dev-yellow)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
 ![Map Search window in server mode](docs/img/window-server.png)
@@ -12,7 +12,7 @@ A searchable view over the map pool of the current server or channel in ManiaPla
 **Install:** copy the `map-search-dev` folder into `Openplanet4\Plugins`, enable developer mode, then press <kbd>Alt</kbd>+<kbd>M</kbd> in game. Details in [Quick start](#quick-start).
 
 > [!WARNING]
-> Development build `v0.1.4-dev`: it is **not** on the official Openplanet plugin list, and unsigned plugin folders require developer mode in Openplanet. Requirements: ManiaPlanet 4 and Openplanet 1.29.
+> Development build `v0.1.5-dev`: it is **not** on the official Openplanet plugin list, and unsigned plugin folders require developer mode in Openplanet. Requirements: ManiaPlanet 4 and Openplanet 1.29.
 
 [Features](#features) | [Quick start](#quick-start) | [How it works](#how-it-works) | [Usage](#usage) | [Settings](#settings) | [Known limitations](#known-limitations) | [Technical reference](#technical-reference) | [Architecture](#architecture) | [Contributing](#contributing) | [License](#license)
 
@@ -105,6 +105,7 @@ All settings live in `Openplanet -> Settings -> Plugins -> Map Search`, grouped 
 | Button hover colour | 0.17, 0.17, 0.20 | Black only: hover colour. |
 | Button active colour | 0.22, 0.22, 0.26 | Black only: pressed colour. |
 | Button text colour | 0.93, 0.93, 0.95 | Black only: main text colour. |
+| Name colours | on | Draw the ManiaPlanet colour codes in map names; off shows plain text. |
 | Compact list | off | Hide the details card and move the actions to one row under the list. Also in the toolbar. |
 | Show window | off | Show the Map Search window. Also from the Openplanet menu. |
 | Open on start | off | Open the window when the plugin loads. |

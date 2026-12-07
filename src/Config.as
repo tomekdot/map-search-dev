@@ -93,6 +93,15 @@ vec4 S_ButtonActiveColour = vec4(0.22, 0.22, 0.26, 1.0);
 [Setting category="Appearance" name="Button text colour" description="Galaxy and Custom themes: main text colour." color]
 vec4 S_ButtonTextColour = vec4(0.93, 0.93, 0.95, 1.0);
 
+[Setting category="Appearance" name="Accent colour" description="Galaxy and Custom themes: fill of primary buttons (Scan pages, Vote set) and the active tab accent." color]
+vec4 S_AccentColour = vec4(0.24, 0.48, 0.85, 1.0);
+
+[Setting category="Appearance" name="Accent text colour" description="Galaxy and Custom themes: label colour on primary buttons. It is replaced automatically when it would not contrast with the accent." color]
+vec4 S_AccentTextColour = vec4(0.95, 0.96, 0.98, 1.0);
+
+[Setting category="Appearance" name="Name colours" description="Draw the ManiaPlanet colour codes embedded in map names ($fff, $f04, ...) instead of plain text. Off keeps every name plain."]
+bool S_NameColours = true;
+
 [Setting category="Appearance" name="Compact list" description="Hide the map details card so the results table uses the full window width. The details actions stay reachable in a one-line row under the list. Also toggleable from the window toolbar."]
 bool S_CompactList = false;
 
