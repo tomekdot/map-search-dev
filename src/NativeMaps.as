@@ -38,7 +38,9 @@ const int MIN_DIALOG_NAMES = 3;
 
 class ScanItem {
     string name;
+    string rawName;
     string author;
+    string rawAuthor;
     int page = 0;
 }
 
@@ -48,37 +50,104 @@ class DialogScan {
     bool hasPager = false;
     int page = 0;
     int pageCount = 0;
+    // FrameMapInfo shows these for the map highlighted in the game, so they are
+    // the only per-map author source the dialog offers.
+    string infoName;
+    string infoAuthor;
+}
+
+// One scan cache per server/channel. The page scan result belongs to exactly
+// one server, so switching channels restores that channel's cached list
+// instead of clearing it. The cap bounds memory over a long session; a lookup
+// touches its entry, so the oldest (least recently used) channel drops first.
+class ChannelCache {
+    string key;
+    array<ScanItem@> items;
+    int pageCount = 0;
+}
+
+const int MAX_CHANNEL_CACHES = 20;
+array<ChannelCache@> g_channelCaches;
+
+ChannelCache@ GetChannelCache(const string &in key, bool create) {
+    for (uint i = 0; i < g_channelCaches.Length; i++) {
+        if (g_channelCaches[i].key != key) continue;
+        ChannelCache@ hit = g_channelCaches[i];
+        if (i + 1 < g_channelCaches.Length) {
+            g_channelCaches.RemoveAt(i);
+            g_channelCaches.InsertLast(hit);
+        }
+        return hit;
+    }
+    if (!create) return null;
+
+    ChannelCache@ cache = ChannelCache();
+    cache.key = key;
+    while (int(g_channelCaches.Length) >= MAX_CHANNEL_CACHES) {
+        g_channelCaches.RemoveAt(0);
+    }
+    g_channelCaches.InsertLast(cache);
+    return cache;
+}
+
+ChannelCache@ CurrentChannelCache() {
+    return GetChannelCache(CurrentServerKey(), true);
+}
+
+ChannelCache@ FindCurrentChannelCache() {
+    return GetChannelCache(CurrentServerKey(), false);
+}
+
+int CurrentChannelPageCount() {
+    ChannelCache@ cache = FindCurrentChannelCache();
+    return cache is null ? 0 : cache.pageCount;
 }
 
 int g_dialogPage = 0;
 int g_dialogPageCount = 0;
 bool g_dialogFound = false;
 CGameMenuFrame@ g_bestFrame = null;
+CGameMenu@ g_bestMenu = null;
 CControlListCard@ g_listCard = null;
+// FrameMapInfo of the highlighted map: the only author source in the dialog.
+string g_infoMapName = "";
+string g_infoAuthor = "";
+// True when the plugin opened the map dialog itself, so it may close it again.
+bool g_dialogOpenedByUs = false;
 
 // Current page of the dialog, and everything collected so far by the page scan.
 array<ScanItem@> g_dialogPageItems;
-array<ScanItem@> g_scanItems;
-string g_scanItemsServer = "";
 
 // --- page scan -----------------------------------------------------------
 
 const int PAGE_SETTLE_MS = 130;
+// A page that never renders must end the scan instead of looping forever.
+const int PAGE_SCAN_MAX_TRIES = 10;
 
 bool g_pageScanActive = false;
 bool g_pageScanWaiting = false;
 int g_pageScanPage = 0;
 int g_pageScanPages = 0;
 int g_pageScanOriginal = 0;
+int g_pageScanTries = 0;
 uint64 g_pageScanLastMs = 0;
 string g_pageScanStatus = "";
+// The channel the running scan writes into, latched at start: a channel
+// switch mid-scan must not mix its maps into the new channel's cache.
+string g_pageScanKey = "";
 
 // --- text helpers --------------------------------------------------------
 
 // ManiaPlanet text codes: "$i", "$o", "$fff", "$<", "$>" and quoted literals.
-// A code is either up to three hex digits or a single letter / angle bracket,
-// so both "$z" (named colour) and "$09f" (custom colour) are removed.
+// A code is either one to three hex digits (colour) or a single letter / angle
+// bracket (named style), so both "$z" (named colour) and "$09f" (custom colour)
+// are removed. "$$" is an escaped literal dollar and survives as one "$".
+// Codes can repeat back to back, e.g. "$f$f" or "$444B$555a".
 // They are not part of a map name, so strip them before matching and display.
+bool IsHexDigit(uint8 c) {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
 bool IsStyleCodeTail(uint8 c) {
     if (c == 60 || c == 62) return true;
     if (c >= 65 && c <= 90) return true;
@@ -90,31 +159,41 @@ string StripManiaCodes(const string &in raw) {
     string result = "";
     int n = raw.Length;
     int i = 0;
+    int keepFrom = 0;   // start of the pending literal span
     while (i < n) {
-        uint8 c = raw[i];
-        if (c != 36) {
-            result += raw.SubStr(i, 1);
+        if (raw[i] != 36) { i++; continue; }
+
+        // Flush the literal text before the code in one substring.
+        if (i > keepFrom) result += raw.SubStr(keepFrom, i - keepFrom);
+        i++;
+        if (i >= n) { keepFrom = i; break; }
+
+        // "$$" is an escaped dollar, not a code.
+        if (raw[i] == 36) {
+            result += "$";
             i++;
+            keepFrom = i;
             continue;
         }
-        i++;
-        if (i >= n) break;
+
         uint8 q = raw[i];
+        // Quoted literal: drop the quote marker, keep the text.
         if (q == 39 || q == 34) {
             i++;
+            keepFrom = i;
             continue;
         }
+        // Colour: one to three hex digits, greedily.
         int digits = 0;
-        while (i < n && digits < 3) {
-            uint8 h = raw[i];
-            bool hex = (h >= 48 && h <= 57) || (h >= 65 && h <= 70) ||
-                       (h >= 97 && h <= 102);
-            if (!hex) break;
+        while (i < n && digits < 3 && IsHexDigit(raw[i])) {
             i++;
             digits++;
         }
+        // Named style: one letter or an angle bracket.
         if (digits == 0 && i < n && IsStyleCodeTail(raw[i])) i++;
+        keepFrom = i;
     }
+    if (keepFrom < n) result += raw.SubStr(keepFrom, n - keepFrom);
     return result.Trim();
 }
 
@@ -195,7 +274,8 @@ void LoadServerPlaylist() {
     g_serverNameCount = int(info.ChallengeNames.Length);
 
     for (uint i = 0; i < info.ChallengeNames.Length; i++) {
-        AddEntry(StripManiaCodes(string(info.ChallengeNames[i])), "", "", "server");
+        string raw = string(info.ChallengeNames[i]);
+        AddEntry(StripManiaCodes(raw), "", "", "server", raw, "");
     }
 }
 
@@ -240,11 +320,14 @@ void LoadLocalPool() {
     for (uint i = 0; i < app.ChallengeInfos.Length; i++) {
         CGameCtnChallengeInfo@ info = app.ChallengeInfos[i];
         if (info is null) continue;
-        // NameForUi is already the display name; the raw Name can carry style
-        // codes, so it is only a fallback and gets cleaned.
-        string name = string(info.NameForUi);
-        if (name.Length == 0) name = StripManiaCodes(string(info.Name));
-        AddEntry(name, info.MapUid, StripManiaCodes(string(info.AuthorNickName)), "local");
+        // NameForUi is already the display name, but it can still carry colour
+        // codes; the raw Name is only a fallback. Both are cleaned through the
+        // same stripper, and the raw text is kept for the coloured details card.
+        string rawName = string(info.NameForUi);
+        if (rawName.Length == 0) rawName = string(info.Name);
+        string rawAuthor = string(info.AuthorNickName);
+        AddEntry(StripManiaCodes(rawName), info.MapUid, StripManiaCodes(rawAuthor),
+                 "local", rawName, rawAuthor);
     }
     LogPoolSample();
 }
@@ -285,18 +368,29 @@ void ReadCardCell(CControlBase@ cell, DialogScan@ scan) {
     CControlContainer@ container = cast<CControlContainer>(cell);
     if (container is null) return;
 
+    // Both forms are kept: the cleaned one is the search key and the raw one
+    // preserves the game's colour codes for the details card.
     array<string> texts;
+    array<string> raws;
     for (uint i = 0; i < container.Childs.Length; i++) {
         CControlLabel@ label = cast<CControlLabel>(container.Childs[i]);
         if (label is null) continue;
-        string text = StripManiaCodes(string(label.Label));
-        if (text.Length > 0) texts.InsertLast(text);
+        string raw = string(label.Label);
+        string text = StripManiaCodes(raw);
+        if (text.Length > 0) {
+            texts.InsertLast(text);
+            raws.InsertLast(raw);
+        }
     }
     if (texts.Length == 0) return;
 
     ScanItem@ item = ScanItem();
     item.name = texts[0];
-    if (texts.Length > 1) item.author = texts[1];
+    item.rawName = raws[0];
+    if (texts.Length > 1) {
+        item.author = texts[1];
+        item.rawAuthor = raws[1];
+    }
     scan.items.InsertLast(item);
 }
 
@@ -334,6 +428,15 @@ void ScanControlTree(CControlBase@ ctrl, DialogScan@ scan, int depth) {
         }
     }
 
+    // FrameMapInfo carries the name and author of the map highlighted in the
+    // game. The ids are stable, unlike translated captions.
+    CControlLabel@ infoLabel = cast<CControlLabel>(ctrl);
+    if (infoLabel !is null && ctrl.Nod !is null) {
+        string idName = ctrl.Nod.IdName;
+        if (idName == "LabelMapName") scan.infoName = StripManiaCodes(string(infoLabel.Label));
+        else if (idName == "LabelAuthor") scan.infoAuthor = StripManiaCodes(string(infoLabel.Label));
+    }
+
     // Page counter: "1 / 10". The label can carry style codes, so it is cleaned.
     CControlPager@ pager = cast<CControlPager>(ctrl);
     if (pager !is null) {
@@ -364,6 +467,7 @@ void ScanControlTree(CControlBase@ ctrl, DialogScan@ scan, int depth) {
 // Reachable menus are collected into one module-level array so no array handle
 // is passed around; AngelScript array parameters are easy to get wrong.
 array<CGameMenu@> g_scanMenus;
+CGameCtnMenus@ g_ctnMenus = null;
 
 void AddMenuIfNew(CGameMenu@ menu) {
     if (menu is null) return;
@@ -375,6 +479,9 @@ void AddMenuIfNew(CGameMenu@ menu) {
 
 void CollectReachableMenus() {
     g_scanMenus.RemoveRange(0, g_scanMenus.Length);
+    // Drop the old module first: after a menu rebuild the cached handle can be
+    // dead, and Alt+V or the dump would call into it.
+    @g_ctnMenus = null;
 
     CGameCtnApp@ app = GetApp();
     if (app is null) return;
@@ -383,12 +490,28 @@ void CollectReachableMenus() {
         AddMenuIfNew(app.ActiveMenus[i]);
     }
 
+    // The menu module lives on CGameManiaPlanet.MenuManager. Searching the
+    // switcher stack for it failed on every attempt (ctn=false in the log),
+    // which is why Alt+V never reached a callback.
+    CGameManiaPlanet@ mp = cast<CGameManiaPlanet>(app);
+    if (mp !is null && mp.MenuManager !is null) {
+        CGameCtnMenus@ manager = cast<CGameCtnMenus>(mp.MenuManager);
+        if (manager !is null) {
+            @g_ctnMenus = manager;
+            AddMenuIfNew(manager.InGameDialogs);
+            AddMenuIfNew(manager.Dialogs);
+            AddMenuIfNew(manager.SystemDialogs);
+            AddMenuIfNew(manager.Menus);
+        }
+    }
+
     if (app.Switcher is null) return;
     for (uint i = 0; i < app.Switcher.ModuleStack.Length; i++) {
         CMwNod@ module = app.Switcher.ModuleStack[i];
         if (module is null) continue;
         CGameCtnMenus@ ctn = cast<CGameCtnMenus>(module);
         if (ctn is null) continue;
+        @g_ctnMenus = ctn;
         AddMenuIfNew(ctn.InGameDialogs);
         AddMenuIfNew(ctn.Dialogs);
         AddMenuIfNew(ctn.SystemDialogs);
@@ -403,7 +526,10 @@ void ScanMapDialog() {
     g_dialogPageCount = 0;
     g_dialogFound = false;
     @g_bestFrame = null;
+    @g_bestMenu = null;
     @g_listCard = null;
+    g_infoMapName = "";
+    g_infoAuthor = "";
     g_dialogPageItems.RemoveRange(0, g_dialogPageItems.Length);
 
     CollectReachableMenus();
@@ -411,6 +537,7 @@ void ScanMapDialog() {
 
     DialogScan@ best = null;
     CGameMenuFrame@ bestFrame = null;
+    CGameMenu@ bestMenu = null;
     for (uint i = 0; i < g_scanMenus.Length; i++) {
         CGameMenu@ menu = g_scanMenus[i];
         if (menu is null) continue;
@@ -425,6 +552,7 @@ void ScanMapDialog() {
         if (best is null) {
             @best = scan;
             @bestFrame = frame;
+            @bestMenu = menu;
             continue;
         }
         bool scanBetter = false;
@@ -433,38 +561,89 @@ void ScanMapDialog() {
         if (scanBetter) {
             @best = scan;
             @bestFrame = frame;
+            @bestMenu = menu;
         }
     }
 
-    if (best is null) return;
+    if (best is null) {
+        // The dialog is gone (closed by the user or the game): nothing to close later.
+        g_dialogOpenedByUs = false;
+        return;
+    }
     g_dialogFound = true;
     g_dialogPage = best.page;
     g_dialogPageCount = best.pageCount;
     @g_bestFrame = bestFrame;
+    @g_bestMenu = bestMenu;
     @g_listCard = best.listCard;
     for (uint i = 0; i < best.items.Length; i++) {
         g_dialogPageItems.InsertLast(best.items[i]);
+    }
+
+    // The highlighted map's author is the only author the dialog exposes. Attach
+    // it to the matching entry on this page and to the cached scan result, so it
+    // does not vanish on the next refresh.
+    g_infoMapName = best.infoName;
+    g_infoAuthor = best.infoAuthor;
+    if (best.infoName.Length > 0 && best.infoAuthor.Length > 0) {
+        string want = best.infoName.ToLower();
+        for (uint i = 0; i < best.items.Length; i++) {
+            if (best.items[i].name.ToLower() == want && best.items[i].author.Length == 0) {
+                best.items[i].author = best.infoAuthor;
+                best.items[i].rawAuthor = best.infoAuthor;
+            }
+        }
+        ChannelCache@ cache = CurrentChannelCache();
+        for (uint i = 0; i < cache.items.Length; i++) {
+            if (cache.items[i].name.ToLower() == want && cache.items[i].author.Length == 0) {
+                cache.items[i].author = best.infoAuthor;
+                cache.items[i].rawAuthor = best.infoAuthor;
+            }
+        }
     }
 }
 
 void AddDialogNames() {
     for (uint i = 0; i < g_dialogPageItems.Length; i++) {
-        AddEntry(g_dialogPageItems[i].name, "", g_dialogPageItems[i].author, "dialog");
+        AddEntry(g_dialogPageItems[i].name, "", g_dialogPageItems[i].author, "dialog",
+                 g_dialogPageItems[i].rawName, g_dialogPageItems[i].rawAuthor);
     }
 }
 
-// The accumulated result of the page scan belongs to one server only.
+// The accumulated result of the page scan belongs to one server only: it is
+// read back from that server's cache, never from another channel's.
 void AddScannedItems() {
-    for (uint i = 0; i < g_scanItems.Length; i++) {
-        AddEntry(g_scanItems[i].name, "", g_scanItems[i].author, "channel");
+    ChannelCache@ cache = FindCurrentChannelCache();
+    if (cache is null) return;
+    for (uint i = 0; i < cache.items.Length; i++) {
+        AddEntry(cache.items[i].name, "", cache.items[i].author, "channel",
+                 cache.items[i].rawName, cache.items[i].rawAuthor);
     }
 }
 
 // --- page scan: walk every page of the dialog list ------------------------
 
-int FindScanItem(const string &in name) {
-    for (uint i = 0; i < g_scanItems.Length; i++) {
-        if (g_scanItems[i].name == name) return int(i);
+int FindScanItem(const string &in name, int page) {
+    ChannelCache@ cache = GetChannelCache(g_pageScanKey, false);
+    if (cache is null) return -1;
+    for (uint i = 0; i < cache.items.Length; i++) {
+        if (cache.items[i].name == name && cache.items[i].page == page) return int(i);
+    }
+    return -1;
+}
+
+// Page of a map in the current channel's scan cache, then on the open dialog
+// page. Used by the vote adapter.
+int FindScanItemPage(const string &in name) {
+    string want = name.ToLower();
+    ChannelCache@ cache = FindCurrentChannelCache();
+    if (cache !is null) {
+        for (uint i = 0; i < cache.items.Length; i++) {
+            if (cache.items[i].name.ToLower() == want) return cache.items[i].page;
+        }
+    }
+    for (uint i = 0; i < g_dialogPageItems.Length; i++) {
+        if (g_dialogPageItems[i].name.ToLower() == want) return g_dialogPageItems[i].page;
     }
     return -1;
 }
@@ -487,8 +666,10 @@ void StartPageScan() {
         return;
     }
 
-    g_scanItems.RemoveRange(0, g_scanItems.Length);
-    g_scanItemsServer = CurrentServerKey();
+    g_pageScanKey = CurrentServerKey();
+    ChannelCache@ cache = GetChannelCache(g_pageScanKey, true);
+    cache.items.RemoveRange(0, cache.items.Length);
+    cache.pageCount = 0;
     g_pageScanOriginal = int(g_listCard.CurrentPage);
     g_pageScanPage = 0;
     g_pageScanPages = g_dialogPageCount;
@@ -498,20 +679,76 @@ void StartPageScan() {
     g_pageScanStatus = "Scanning " + tostring(g_pageScanPages) + " pages...";
 }
 
+// Emergency exit: closes the topmost in-game dialog with its own Back action
+// (what ESC is supposed to do). Used by the "Close dialog" button, so a menu
+// left half-open by the opener can be unwound without ESC.
+void CloseTopDialog() {
+    CollectReachableMenus();
+    if (g_ctnMenus is null || g_ctnMenus.InGameDialogs is null) {
+        print("[mapsearch] close top dialog: no in-game menu.");
+        return;
+    }
+    CGameMenu@ menu = g_ctnMenus.InGameDialogs;
+    if (menu.CurrentFrame is null) {
+        print("[mapsearch] close top dialog: no frame on the in-game menu.");
+        return;
+    }
+    try {
+        menu.Back();
+        print("[mapsearch] close top dialog: Back() called.");
+    } catch {
+        print("[mapsearch] close top dialog: Back() threw.");
+    }
+}
+
+// Closes the map dialog through the menu's own Back action (the same action as
+// ESC), and only while the frame we know is still the current one. Never used on
+// any other dialog: the identity check must pass first.
+void CloseMapDialog() {
+    if (g_bestMenu is null || g_bestFrame is null) {
+        print("[mapsearch] close dialog: nothing tracked.");
+        return;
+    }
+    if (g_bestMenu.CurrentFrame !is g_bestFrame) {
+        print("[mapsearch] close dialog: frame changed, not closing.");
+        return;
+    }
+    try {
+        g_bestMenu.Back();
+        print("[mapsearch] close dialog: Back() called.");
+    } catch {
+        print("[mapsearch] close dialog: Back() threw.");
+    }
+}
+
 void FinishPageScan(const string &in reason) {
-    if (g_listCard !is null && g_pageScanOriginal >= 0) {
+    // Only restore the page while the dialog still exists: after it closed the
+    // cached card handle can be non-null but dead.
+    if (g_dialogFound && g_listCard !is null && g_pageScanOriginal >= 0) {
         g_listCard.CurrentPage = uint(g_pageScanOriginal);
     }
     g_pageScanActive = false;
     g_pageScanWaiting = false;
-    g_pageScanStatus = "Scanned " + tostring(g_scanItems.Length) + " maps from " +
+    g_pageScanTries = 0;
+    ChannelCache@ cache = GetChannelCache(g_pageScanKey, false);
+    if (cache !is null) cache.pageCount = g_pageScanPages;
+    int scanned = cache is null ? 0 : int(cache.items.Length);
+    g_pageScanStatus = "Scanned " + tostring(scanned) + " maps from " +
                        tostring(g_pageScanPages) + " pages (" + reason + ").";
+    // If this plugin opened the dialog itself, close it again once the scan is
+    // done - the user never has to press ESC.
+    if (g_dialogOpenedByUs && reason == "complete") {
+        CloseMapDialog();
+        g_dialogOpenedByUs = false;
+    }
     RefreshAll();
 }
 
 // Driven from every frame while a scan is running: set a page, wait a few frames
-// for the game to rebuild the cells, read them, then move on. The page the user
-// was on is restored at the end.
+// for the game to rebuild the cells, read them, then move on. Only the page that
+// was asked for is collected - if the game still shows the previous one, the
+// read is retried instead of silently losing that page. The page the user was
+// on is restored at the end.
 void UpdatePageScan() {
     if (!g_pageScanActive) return;
     uint64 now = Time::Now;
@@ -525,12 +762,27 @@ void UpdatePageScan() {
 
     if (g_pageScanWaiting) {
         ScanMapDialog();
+        if (g_listCard is null || g_bestFrame is null) {
+            FinishPageScan("dialog closed");
+            return;
+        }
+        if (g_dialogPage != g_pageScanPage) {
+            g_pageScanTries++;
+            if (g_pageScanTries > PAGE_SCAN_MAX_TRIES) {
+                FinishPageScan("page " + tostring(g_pageScanPage + 1) + " did not render");
+                return;
+            }
+            g_listCard.CurrentPage = uint(g_pageScanPage);
+            return;
+        }
+        ChannelCache@ cache = GetChannelCache(g_pageScanKey, true);
         for (uint i = 0; i < g_dialogPageItems.Length; i++) {
-            if (FindScanItem(g_dialogPageItems[i].name) < 0) {
-                g_scanItems.InsertLast(g_dialogPageItems[i]);
+            if (FindScanItem(g_dialogPageItems[i].name, g_dialogPageItems[i].page) < 0) {
+                cache.items.InsertLast(g_dialogPageItems[i]);
             }
         }
         g_pageScanWaiting = false;
+        g_pageScanTries = 0;
         g_pageScanPage++;
         if (g_pageScanPage >= g_pageScanPages) {
             FinishPageScan("complete");
@@ -595,8 +847,15 @@ void DumpControlTree(CControlBase@ ctrl, int depth) {
 
 void DumpDialogTree() {
     g_dumpLines = 0;
+
+    // DialogList_Nods is a separate read-only buffer on CGameCtnMenus. If it
+    // keeps entries after the dialog closes, the channel list could be read
+    // without the window being open, so it is dumped first.
+    CollectReachableMenus();
+    DumpListNods();
+
     if (g_bestFrame is null) {
-        g_pageScanStatus = "Dump: no map dialog found.";
+        g_pageScanStatus = "Dump: no map dialog found (list nods printed above).";
         return;
     }
     print("[mapsearch] Dump: map dialog tree, page " + tostring(g_dialogPage + 1) +
@@ -611,6 +870,33 @@ void DumpDialogTree() {
     }
     g_pageScanStatus = "Dumped " + tostring(g_dumpLines) + " controls, " +
                        tostring(g_dialogPageItems.Length) + " cells to the log.";
+}
+
+void DumpListNods() {
+    if (g_ctnMenus is null) {
+        print("[mapsearch] DialogList_Nods: no CGameCtnMenus module.");
+        return;
+    }
+    CGameCtnMenus@ menus = g_ctnMenus;
+    print("[mapsearch] DialogList_Nods: " + tostring(menus.DialogList_Nods.Length) + " entries.");
+    for (uint i = 0; i < menus.DialogList_Nods.Length && i < 40; i++) {
+        CMwNod@ nod = menus.DialogList_Nods[i];
+        if (nod is null) {
+            print("[mapsearch]  [" + tostring(i) + "] null");
+            continue;
+        }
+        string typeName = "?";
+        const Reflection::MwClassInfo@ info = Reflection::TypeOf(nod);
+        if (info !is null) typeName = info.Name;
+
+        string line = "[" + tostring(i) + "] " + typeName + " '" + nod.IdName + "'";
+        CControlListItem@ item = cast<CControlListItem>(nod);
+        if (item !is null) {
+            line += " str1='" + item.Str1 + "' str2='" + item.Str2 +
+                    "' str3='" + item.Str3 + "'";
+        }
+        print("[mapsearch]  " + line);
+    }
 }
 
 // --- source: offline text file -------------------------------------------
@@ -630,6 +916,6 @@ void LoadExtraList() {
         string line = lines[i].Trim();
         if (line.Length == 0) continue;
         if (line.StartsWith("#")) continue;
-        AddEntry(line, "", "", "list");
+        AddEntry(StripManiaCodes(line), "", "", "list", line, "");
     }
 }

@@ -18,11 +18,33 @@ uint64 g_voteLastMs = 0;
 string g_voteStatus = "";
 bool g_voteMapClicked = false;
 bool g_voteOkClicked = false;
+// Which action the vote uses: 0 = VOTE SET NEXT MAP (ButtonOk),
+// 1 = VOTE JUMP TO MAP (ButtonJumpNow). Both are the player's own actions,
+// neither is CANCEL, and each is looked up by its exact control id.
+int g_voteAction = 0;
+
+string VoteActionEntry() {
+    return g_voteAction == 1 ? "ButtonJumpNow" : "ButtonOk";
+}
+
+string VoteActionLabel() {
+    return g_voteAction == 1 ? "jump to map" : "set next map";
+}
+// Bounded retries: a page that never opens or a selection that never lands must
+// end the vote instead of leaving it active forever.
+int g_votePageTries = 0;
+int g_voteConfirmTries = 0;
+// The cell that matched the target in the last FindCellButton call.
+CControlBase@ g_voteCellFrame = null;
+
+const int VOTE_MAX_PAGE_TRIES = 20;     // ~3 s at VOTE_SETTLE_MS
+const int VOTE_MAX_CONFIRM_TRIES = 40;  // ~6 s at VOTE_SETTLE_MS
 
 // The map cells are direct children of the list card: one CControlFrame per
 // cell, holding three CControlLabel (name, author, environment) and one
 // CControlButton. The first non-empty label is the map name.
 CControlButton@ FindCellButton(const string &in name) {
+    @g_voteCellFrame = null;
     if (g_listCard is null) return null;
     CControlContainer@ container = cast<CControlContainer>(g_listCard);
     if (container is null) return null;
@@ -48,7 +70,10 @@ CControlButton@ FindCellButton(const string &in name) {
             CControlButton@ b = cast<CControlButton>(child);
             if (b !is null) @button = b;
         }
-        if (button !is null && first.ToLower() == want) return button;
+        if (button !is null && first.ToLower() == want) {
+            @g_voteCellFrame = cell;
+            return button;
+        }
     }
     return null;
 }
@@ -84,6 +109,30 @@ CControlBase@ FindActionControl(CControlBase@ node, const string &in entryId) {
     return null;
 }
 
+// Finds a label by its Gbx control id ('LabelMapName' in FrameMapInfo). The id
+// is stable, unlike translated captions. The first label with that id can be
+// empty, so all of them are visited and the first non-empty text wins.
+// This build rejects &inout on primitives, so the count is a module-level value.
+int g_voteLabelCount = 0;
+
+string FindLabelTextById(CControlBase@ node, const string &in idName) {
+    if (node is null) return "";
+    string result = "";
+    CControlLabel@ label = cast<CControlLabel>(node);
+    if (label !is null && node.Nod !is null && node.Nod.IdName == idName) {
+        g_voteLabelCount++;
+        result = string(label.Label);
+    }
+    CControlContainer@ container = cast<CControlContainer>(node);
+    if (container !is null) {
+        for (uint i = 0; i < container.Childs.Length; i++) {
+            string text = FindLabelTextById(container.Childs[i], idName);
+            if (result.Length == 0 && text.Length > 0) result = text;
+        }
+    }
+    return result;
+}
+
 bool ClickControl(CControlBase@ ctrl, const string &in what) {
     if (ctrl is null) return false;
     try {
@@ -104,20 +153,16 @@ void FinishVote(const string &in reason) {
           " okClicked=" + tostring(g_voteOkClicked));
 }
 
+// Finds the page of a map: current channel's scan cache first, then the page
+// that is open in the dialog. The lookup lives in NativeMaps.as next to the
+// cache it reads.
 int FindTargetPage(const string &in name) {
-    string want = name.ToLower();
-    for (uint i = 0; i < g_scanItems.Length; i++) {
-        if (g_scanItems[i].name.ToLower() == want) return g_scanItems[i].page;
-    }
-    for (uint i = 0; i < g_dialogPageItems.Length; i++) {
-        if (g_dialogPageItems[i].name.ToLower() == want) return g_dialogPageItems[i].page;
-    }
-    return -1;
+    return FindScanItemPage(name);
 }
 
 // One vote attempt per call. The map page is opened first, then the cell is
-// clicked, then the OK action. Nothing is clicked twice.
-void StartVote(const string &in name) {
+// clicked, then the chosen action (set next / jump to). Nothing is clicked twice.
+void StartVoteAction(const string &in name, int action) {
     if (g_voteActive) return;
     if (g_pageScanActive) {
         g_voteStatus = "Wait for the page scan to finish.";
@@ -134,12 +179,15 @@ void StartVote(const string &in name) {
         return;
     }
 
+    g_voteAction = action;
     g_voteTarget = name;
     g_voteTargetPage = page;
     g_voteActive = true;
     g_voteMapClicked = false;
     g_voteOkClicked = false;
     g_voteLastMs = 0;
+    g_votePageTries = 0;
+    g_voteConfirmTries = 0;
 
     if (int(g_listCard.CurrentPage) != page) {
         g_listCard.CurrentPage = uint(page);
@@ -149,7 +197,18 @@ void StartVote(const string &in name) {
         g_voteStep = 2;
         g_voteStatus = "Map is on the open page.";
     }
-    print("[mapsearch] vote start: '" + name + "' page=" + tostring(page + 1));
+    print("[mapsearch] vote start: '" + name + "' page=" + tostring(page + 1) +
+          " action=" + VoteActionLabel());
+}
+
+// Kept as the single-argument entry point used by Enter / double click / the
+// existing Vote button: it always means "set next map".
+void StartVote(const string &in name) {
+    StartVoteAction(name, 0);
+}
+
+void StartVoteJump(const string &in name) {
+    StartVoteAction(name, 1);
 }
 
 // Driven from every frame while a vote is running. One step per settle period.
@@ -168,6 +227,11 @@ void UpdateVote() {
         ScanMapDialog();
         if (g_listCard is null) { FinishVote("dialog closed"); return; }
         if (int(g_listCard.CurrentPage) != g_voteTargetPage) {
+            g_votePageTries++;
+            if (g_votePageTries > VOTE_MAX_PAGE_TRIES) {
+                FinishVote("page " + tostring(g_voteTargetPage + 1) + " did not open");
+                return;
+            }
             g_listCard.CurrentPage = uint(g_voteTargetPage);
             return;
         }
@@ -188,24 +252,58 @@ void UpdateVote() {
         }
         g_voteMapClicked = true;
         g_voteStep = 3;
+        g_voteConfirmTries = 0;
         g_voteStatus = "Map selected. Preparing the vote...";
         return;
     }
 
+    // The OK click only happens after a fresh scan proves that the game really
+    // selected the target map. Clicking OK on a stale frame could vote for the
+    // wrong map, which is worse than not voting at all.
     if (g_voteStep == 3) {
-        CControlBase@ ok = FindActionControl(g_bestFrame, "ButtonOk");
-        if (ok is null) {
-            FinishVote("OK action not found");
+        ScanMapDialog();
+        if (g_bestFrame is null) { FinishVote("dialog closed"); return; }
+
+        // Two independent proofs of the selection: the cell the game marks as
+        // selected, and the name shown in FrameMapInfo. Either one is enough;
+        // the info label is empty in some dialog variants.
+        CControlButton@ cell = FindCellButton(g_voteTarget);
+        bool cellSelected = g_voteCellFrame !is null && g_voteCellFrame.IsSelected;
+        g_voteLabelCount = 0;
+        string shownName = StripManiaCodes(FindLabelTextById(g_bestFrame, "LabelMapName"));
+        bool nameMatches = shownName.ToLower() == g_voteTarget.ToLower();
+
+        if (!cellSelected && !nameMatches) {
+            g_voteConfirmTries++;
+            if (g_voteConfirmTries == 1 || g_voteConfirmTries % 10 == 0) {
+                print("[mapsearch] vote: waiting for selection, cell=" +
+                      tostring(cell !is null) + " cellSelected=" + tostring(cellSelected) +
+                      " nameLabels=" + tostring(g_voteLabelCount) +
+                      " shown='" + shownName + "'.");
+            }
+            if (g_voteConfirmTries > VOTE_MAX_CONFIRM_TRIES) {
+                FinishVote("selection did not change to '" + g_voteTarget +
+                           "' (cellSelected=" + tostring(cellSelected) +
+                           " dialog shows '" + shownName + "')");
+            }
             return;
         }
-        if (!ClickControl(ok, "OK action")) {
-            FinishVote("OK action has no action");
+        print("[mapsearch] vote: selection confirmed (cellSelected=" +
+              tostring(cellSelected) + " nameMatch=" + tostring(nameMatches) + ").");
+
+        CControlBase@ ok = FindActionControl(g_bestFrame, VoteActionEntry());
+        if (ok is null) {
+            FinishVote(VoteActionLabel() + " action not found");
+            return;
+        }
+        if (!ClickControl(ok, VoteActionLabel() + " action")) {
+            FinishVote(VoteActionLabel() + " action has no action");
             return;
         }
         g_voteOkClicked = true;
         g_voteActive = false;
-        g_voteStatus = "Vote sent. Confirm it in the game dialog if one appears.";
-        print("[mapsearch] vote done: '" + g_voteTarget + "'.");
+        g_voteStatus = "Vote sent (" + VoteActionLabel() + "). Confirm it in the game dialog if one appears.";
+        print("[mapsearch] vote done: '" + g_voteTarget + "' (" + VoteActionLabel() + ").");
         return;
     }
 }

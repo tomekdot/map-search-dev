@@ -1,3 +1,12 @@
 .agent-reload
 *.log
 tests/qa-result.json
+# Build output and packaged plugin
+*.op
+# Editor files
+.vscode/
+.idea/
+# OS junk
+Thumbs.db
+desktop.ini
+.DS_Store

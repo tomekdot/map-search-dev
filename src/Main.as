@@ -3,14 +3,27 @@
 // during active driving and the map list is most useful inside a server.
 
 const string PLUGIN_VERSION = "0.1.0-dev";
-const string RELOAD_MARKER = "C:/Users/tomekdot/Openplanet4/Plugins/map-search-dev/.agent-reload";
+const string RELOAD_MARKER_NAME = ".agent-reload";
+const string WINDOW_POPUP_ID = "Map Search###mapsearchmodal";
 
 Meta::Plugin@ g_selfPlugin;
 uint64 g_lastRefreshMs = 0;
 
+// The marker lives next to the plugin sources, wherever Openplanet has them.
+// No absolute path, so the same code works on any machine.
+string ReloadMarkerPath() {
+    Meta::Plugin@ plugin = Meta::ExecutingPlugin();
+    string base = "";
+    if (plugin !is null) base = plugin.SourcePath;
+    if (base.Length == 0) base = IO::FromStorageFolder("");
+    if (!base.EndsWith("/") && !base.EndsWith("\\")) base += "/";
+    return base + RELOAD_MARKER_NAME;
+}
+
 void Main() {
     @g_selfPlugin = Meta::ExecutingPlugin();
     if (S_ShowOnStart) S_ShowWindow = true;
+    LoadFavourites();
     startnew(AgentReloadLoop);
 
     RefreshAll();
@@ -32,40 +45,437 @@ void OnSettingsChanged() {
 // Dev loop: the local QA script drops a marker file to reload the plugin, so
 // iterating on the UI does not need menu clicks or a game restart.
 void AgentReloadLoop() {
+    string marker = ReloadMarkerPath();
     while (true) {
         sleep(1000);
-        if (IO::FileExists(RELOAD_MARKER)) {
-            IO::Delete(RELOAD_MARKER);
+        if (IO::FileExists(marker)) {
+            IO::Delete(marker);
             if (g_selfPlugin !is null) Meta::ReloadPlugin(g_selfPlugin);
             return;
         }
     }
 }
 
+bool HotkeyAltHeld() {
+    return UI::IsKeyDown(UI::Key::LeftAlt) || UI::IsKeyDown(UI::Key::RightAlt);
+}
+
+void ToggleMapSearchWindow() {
+    S_ShowWindow = !S_ShowWindow;
+}
+
+// Opens the in-game SELECT NEXT MAP dialog through the game's own menu
+// callbacks, one step per settle period:
+//   1 ShowMenu(InGameDialogs) -> 2 DialogInGameMenu_OnAdvanced
+//   -> 3 DialogInGameMenuAdvanced_OnVote -> 4 wait until the list appears
+// Every step is logged, and the sequence stops when a step throws. Once the
+// list appears the plugin remembers that it opened the dialog, so it can close
+// it again after the page scan.
+//
+// Unwind: the frame on InGameDialogs at the start is remembered. If a step does
+// not change the frame, or the list never appears, Back() is called at most
+// OPEN_MAX_BACKS times - and only while the current frame is NOT the original
+// one - so a half-opened menu is closed again without ever backing out of a
+// dialog the user had open before us.
+const int OPEN_SETTLE_MS = 250;
+const int OPEN_MAX_BACKS = 3;
+int g_openStep = 0;
+int g_openTries = 0;
+uint64 g_openLastMs = 0;
+CGameMenuFrame@ g_openOriginalFrame = null;
+bool g_openOriginalKnown = false;
+CGameMenuFrame@ g_openStepFrame = null;
+bool g_openPendingCheck = false;
+int g_openBacks = 0;
+
+void OpenMapDialog() {
+    if (g_listCard !is null) {
+        print("[mapsearch] open dialog: the map list is already open.");
+        return;
+    }
+    if (g_openStep != 0) {
+        print("[mapsearch] open dialog: already opening.");
+        return;
+    }
+    g_openStep = 1;
+    g_openTries = 0;
+    g_openLastMs = 0;
+    @g_openOriginalFrame = null;
+    g_openOriginalKnown = false;
+    @g_openStepFrame = null;
+    g_openPendingCheck = false;
+    g_openBacks = 0;
+    print("[mapsearch] open dialog: start.");
+}
+
+void LogOpenStep(const string &in what, bool ok) {
+    print("[mapsearch] open dialog: " + what + "=" + tostring(ok));
+}
+
+string FrameTag(CGameMenuFrame@ frame) {
+    if (frame is null) return "null";
+    return "'" + frame.IdName + "'";
+}
+
+void StartOpenUnwind(const string &in reason) {
+    print("[mapsearch] open dialog: unwinding (" + reason + ").");
+    g_openBacks = 0;
+    g_openPendingCheck = false;
+    g_openStep = 5;
+}
+
+void UpdateOpenDialog() {
+    if (g_openStep == 0) return;
+    uint64 now = Time::Now;
+    if (g_openLastMs != 0 && now - g_openLastMs < OPEN_SETTLE_MS) return;
+    g_openLastMs = now;
+
+    CollectReachableMenus();
+    if (g_ctnMenus is null) {
+        print("[mapsearch] open dialog: no CGameCtnMenus.");
+        g_openStep = 0;
+        return;
+    }
+    CGameMenu@ dialogs = g_ctnMenus.InGameDialogs;
+    if (dialogs is null) {
+        print("[mapsearch] open dialog: no InGameDialogs menu.");
+        g_openStep = 0;
+        return;
+    }
+    CGameCtnApp@ app = GetApp();
+    if (app is null) {
+        g_openStep = 0;
+        return;
+    }
+
+    if (!g_openOriginalKnown && g_openStep == 1) {
+        @g_openOriginalFrame = dialogs.CurrentFrame;
+        g_openOriginalKnown = true;
+        print("[mapsearch] open dialog: original frame " + FrameTag(g_openOriginalFrame) + ".");
+    }
+
+    // The callback ran on the previous tick; the game had a settle period to
+    // switch the frame. No change (and no list) means the step went nowhere.
+    if (g_openPendingCheck) {
+        if (dialogs.CurrentFrame is g_openStepFrame && g_listCard is null) {
+            StartOpenUnwind("the previous step did not change the dialog frame");
+            return;
+        }
+        g_openPendingCheck = false;
+    }
+
+    if (g_openStep == 1) {
+        @g_openStepFrame = dialogs.CurrentFrame;
+        bool ok = false;
+        try {
+            app.ShowMenu(dialogs);
+            ok = true;
+        } catch {
+            ok = false;
+        }
+        LogOpenStep("show menu", ok);
+        if (!ok) { StartOpenUnwind("show menu failed"); return; }
+        g_openPendingCheck = true;
+        g_openStep = 2;
+        return;
+    }
+
+    if (g_openStep == 2) {
+        @g_openStepFrame = dialogs.CurrentFrame;
+        bool ok = false;
+        try {
+            g_ctnMenus.DialogInGameMenu_OnAdvanced();
+            ok = true;
+        } catch {
+            ok = false;
+        }
+        LogOpenStep("advanced", ok);
+        if (!ok) { StartOpenUnwind("advanced failed"); return; }
+        g_openPendingCheck = true;
+        g_openStep = 3;
+        return;
+    }
+
+    if (g_openStep == 3) {
+        @g_openStepFrame = dialogs.CurrentFrame;
+        bool ok = false;
+        try {
+            g_ctnMenus.DialogInGameMenuAdvanced_OnVote();
+            ok = true;
+        } catch {
+            ok = false;
+        }
+        LogOpenStep("vote", ok);
+        if (!ok) { StartOpenUnwind("vote failed"); return; }
+        g_openPendingCheck = true;
+        g_openTries = 0;
+        g_openStep = 4;
+        return;
+    }
+
+    if (g_openStep == 4) {
+        if (g_listCard !is null) {
+            print("[mapsearch] open dialog: map list appeared.");
+            g_dialogOpenedByUs = true;
+            g_openStep = 0;
+            return;
+        }
+        g_openTries++;
+        if (g_openTries > 12) {
+            StartOpenUnwind("the map list did not appear");
+        }
+        return;
+    }
+
+    if (g_openStep == 5) {
+        if (dialogs.CurrentFrame is g_openOriginalFrame) {
+            print("[mapsearch] open dialog: back at the original frame, unwind done.");
+            g_openStep = 0;
+            return;
+        }
+        if (g_openBacks >= OPEN_MAX_BACKS) {
+            print("[mapsearch] open dialog: unwind stopped after " + tostring(g_openBacks) +
+                  " Back() calls; current frame " + FrameTag(dialogs.CurrentFrame) +
+                  " is not the original " + FrameTag(g_openOriginalFrame) + ".");
+            g_openStep = 0;
+            return;
+        }
+        // The identity guard above already proved this frame is not the one
+        // that was open before we started.
+        try {
+            dialogs.Back();
+            g_openBacks++;
+            print("[mapsearch] open dialog: unwind Back() " +
+                  tostring(g_openBacks) + " / " + tostring(OPEN_MAX_BACKS) + ".");
+        } catch {
+            print("[mapsearch] open dialog: unwind Back() threw, stopping.");
+            g_openStep = 0;
+        }
+        return;
+    }
+}
+
+// Press edges only: UI::IsKeyPressed is true on the frame a key goes down, so
+// holding the combination fires once. Ignored while a text field has focus.
+void HandleHotkeys() {
+    if (UI::WantCaptureKeyboard()) return;
+    if (!HotkeyAltHeld()) return;
+    if (UI::IsKeyPressed(S_ToggleWindowKey)) ToggleMapSearchWindow();
+    if (UI::IsKeyPressed(S_OpenDialogKey)) OpenMapDialog();
+}
+
 void RenderMenu() {
     if (UI::MenuItem("Map Search", "", S_ShowWindow)) S_ShowWindow = !S_ShowWindow;
     UI::SetItemTooltip("Search the map pool of the current server or channel.");
+    if (UI::MenuItem("Open map dialog")) OpenMapDialog();
+    UI::SetItemTooltip("Open the in-game SELECT NEXT MAP dialog.");
+    if (UI::MenuItem("About & Support", "", S_ShowAbout)) S_ShowAbout = !S_ShowAbout;
+    UI::SetItemTooltip("Version, author and support links.");
+}
+
+// --- cover mode -----------------------------------------------------------
+// When S_CoverDialog is on and the SELECT NEXT MAP dialog appears, the window
+// opens on top of it and is pinned to the dialog's frame rect. The normal
+// window geometry is remembered so leaving cover mode restores it exactly.
+// Independent of S_BlockOutsideBackground: cover mode is about position, not
+// about blocking clicks outside.
+
+bool g_coverMode = false;
+bool g_coverRestore = false;
+bool g_coverGeometryValid = false;
+vec2 g_coverSavedPos = vec2(90, 70);
+vec2 g_coverSavedSize = vec2(720, 540);
+bool g_coverHadListCard = false;
+bool g_coverRectLogged = false;
+
+void EnterCoverMode() {
+    if (g_coverMode) return;
+    g_coverMode = true;
+    g_coverRestore = false;
+    print("[mapsearch] cover: entering over the map dialog.");
+}
+
+void ExitCoverMode() {
+    if (!g_coverMode) return;
+    g_coverMode = false;
+    g_coverRestore = g_coverGeometryValid;
+    print("[mapsearch] cover: leaving, restoring the saved window geometry.");
+}
+
+// Latches on the null -> non-null transition of the list card, like
+// AutoScanTick(): a dialog the user already had open does not reopen a window
+// they closed on purpose.
+void UpdateCoverMode() {
+    bool hasCard = g_listCard !is null;
+    if (!hasCard) {
+        if (g_coverMode) ExitCoverMode();
+        g_coverHadListCard = false;
+        return;
+    }
+    if (S_CoverDialog && !g_coverMode && !g_coverHadListCard) {
+        S_ShowWindow = true;
+        EnterCoverMode();
+    }
+    if (!S_CoverDialog && g_coverMode) ExitCoverMode();
+    g_coverHadListCard = true;
+}
+
+vec4 OpaqueWindowBg() {
+    return vec4(g_palette.windowBg.x, g_palette.windowBg.y, g_palette.windowBg.z, 1.0f);
+}
+
+// (x, y, width, height) of the dialog in screen coordinates, or a zero vec4
+// when the control rect is not usable. BoxMin / BoxMax are the control's own
+// rectangle; a degenerate or off-screen rect means the coordinate space does
+// not match the window's, so the caller falls back to a fixed size.
+vec4 DialogCoverRect() {
+    CControlBase@ ctrl = g_bestFrame;
+    if (ctrl is null) @ctrl = g_listCard;
+    if (ctrl is null) return vec4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    vec2 min = vec2(0, 0);
+    vec2 max = vec2(0, 0);
+    try {
+        min = ctrl.BoxMin;
+        max = ctrl.BoxMax;
+    } catch {
+        return vec4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    float w = max.x - min.x;
+    float h = max.y - min.y;
+    float screenW = float(Display::GetWidth());
+    float screenH = float(Display::GetHeight());
+
+    if (!g_coverRectLogged) {
+        g_coverRectLogged = true;
+        print("[mapsearch] cover: dialog rect min=(" + tostring(min.x) + ", " + tostring(min.y) +
+              ") max=(" + tostring(max.x) + ", " + tostring(max.y) + ") screen=" +
+              tostring(screenW) + "x" + tostring(screenH) + ".");
+    }
+
+    bool plausible = min.x > -32.0f && min.y > -32.0f &&
+                     w >= 200.0f && h >= 150.0f &&
+                     max.x <= screenW + 32.0f && max.y <= screenH + 32.0f;
+    if (!plausible) {
+        print("[mapsearch] cover: rect does not look like screen coordinates, using the fixed fallback.");
+        return vec4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+
+    float margin = 4.0f;
+    float x = min.x - margin; if (x < 0) x = 0;
+    float y = min.y - margin; if (y < 0) y = 0;
+    float x2 = max.x + margin; if (x2 > screenW) x2 = screenW;
+    float y2 = max.y + margin; if (y2 > screenH) y2 = screenH;
+    return vec4(x, y, x2 - x, y2 - y);
+}
+
+// One window, two hosts: a normal window or a modal popup that blocks clicks
+// outside it. Both keep the same content, size and X close button.
+void RenderMapSearchWindow() {
+    if (g_coverMode) {
+        vec4 rect = DialogCoverRect();
+        if (rect.z >= 200.0f && rect.w >= 150.0f) {
+            UI::SetNextWindowPos(int(rect.x), int(rect.y), UI::Cond::Always);
+            UI::SetNextWindowSize(int(rect.z), int(rect.w), UI::Cond::Always);
+        } else {
+            float w = 720.0f;
+            float h = 540.0f;
+            float x = (float(Display::GetWidth()) - w) * 0.5f;
+            float y = (float(Display::GetHeight()) - h) * 0.5f;
+            if (x < 0) x = 0;
+            if (y < 0) y = 0;
+            UI::SetNextWindowPos(int(x), int(y), UI::Cond::Always);
+            UI::SetNextWindowSize(int(w), int(h), UI::Cond::Always);
+        }
+    } else if (g_coverRestore) {
+        // One Always frame puts the window back where it was before cover mode.
+        UI::SetNextWindowPos(int(g_coverSavedPos.x), int(g_coverSavedPos.y), UI::Cond::Always);
+        UI::SetNextWindowSize(int(g_coverSavedSize.x), int(g_coverSavedSize.y), UI::Cond::Always);
+        g_coverRestore = false;
+    } else {
+        UI::SetNextWindowSize(720, 540, UI::Cond::FirstUseEver);
+        UI::SetNextWindowPos(90, 70, UI::Cond::FirstUseEver);
+    }
+    if (!g_coverMode) UI::SetNextWindowSizeConstraints(520, 380, 1600, 1200);
+
+    // Cover mode is deliberately opaque: the window is a replacement for the
+    // dialog underneath, so the game UI must not shine through.
+    bool coverStyle = g_coverMode;
+    if (coverStyle) {
+        UI::PushStyleColor(UI::Col::WindowBg, OpaqueWindowBg());
+        if (S_BlockOutsideBackground) UI::PushStyleColor(UI::Col::PopupBg, OpaqueWindowBg());
+    }
+
+    bool drawn = false;
+    if (S_BlockOutsideBackground) {
+        UI::OpenPopup(WINDOW_POPUP_ID);
+        if (UI::BeginPopupModal(WINDOW_POPUP_ID, S_ShowWindow, UI::WindowFlags::NoSavedSettings)) {
+            drawn = true;
+            DrawMapSearchWindow();
+            UI::EndPopup();
+        }
+    } else {
+        bool open = UI::Begin("Map Search###mapsearch", S_ShowWindow);
+        if (open) {
+            drawn = true;
+            DrawMapSearchWindow();
+        }
+        UI::End();
+    }
+
+    if (drawn && !g_coverMode) {
+        g_coverSavedPos = UI::GetWindowPos();
+        g_coverSavedSize = UI::GetWindowSize();
+        g_coverGeometryValid = true;
+    }
+
+    if (coverStyle) {
+        if (S_BlockOutsideBackground) UI::PopStyleColor();
+        UI::PopStyleColor();
+    }
 }
 
 void RenderInterface() {
+    // Before the early returns below, so Alt+M also reopens a closed window.
+    HandleHotkeys();
+
     // The page scanner and the vote adapter run on their own timers, so closing
     // the window in the middle of either does not leave the dialog half-driven.
+    UpdateOpenDialog();
     UpdatePageScan();
     UpdateVote();
 
-    if (!S_ShowWindow) return;
+    // The server map pool changes rarely; a 3 s scan keeps the idle frame
+    // cheap while still picking up a new playlist quickly. It is skipped
+    // while a page scan or vote runs, because RefreshAll re-scans the
+    // dialog and resets the shared handles those state machines hold.
+    // Cover mode also needs the dialog state while the window is still
+    // hidden, so the scan runs whenever the window is shown OR cover is on.
+    if (S_ShowWindow || S_CoverDialog) {
+        uint64 now = Time::Now;
+        if (!g_pageScanActive && !g_voteActive && now - g_lastRefreshMs > 3000) {
+            g_lastRefreshMs = now;
+            RefreshAll();
+        }
+    }
+    UpdateCoverMode();
 
-    // The server map pool changes rarely; a 3 s scan keeps the idle frame cheap
-    // while still picking up a new playlist quickly.
-    uint64 now = Time::Now;
-    if (now - g_lastRefreshMs > 3000) {
-        g_lastRefreshMs = now;
-        RefreshAll();
+    if (S_ShowWindow) {
+        AutoScanTick();
+
+        // The palette and every pushed colour must wrap the window call: the
+        // window background is painted inside Begin, so pushing afterwards
+        // changes nothing.
+        RefreshPalette();
+        PushDashboardStyle();
+        RenderMapSearchWindow();
+        PopDashboardStyle();
     }
 
-    UI::SetNextWindowSize(460, 600, UI::Cond::FirstUseEver);
-    if (UI::Begin("Map Search###mapsearch", S_ShowWindow)) {
-        DrawMapSearchWindow();
+    if (S_ShowAbout) {
+        RefreshPalette();
+        PushDashboardStyle();
+        RenderAboutWindow();
+        PopDashboardStyle();
     }
-    UI::End();
 }

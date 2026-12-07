@@ -42,9 +42,9 @@ AngelScript. Sibling projects: `goaladvent-dev`, `event-calendar-dev`.
 
 Verify every native and class member against:
 
-- `C:\Users\tomekdot\Openplanet4\OpenplanetCore.json` - `UI::`, `IO::`, `Text::`,
+- `%OPENPLANET_HOME%\OpenplanetCore.json` - `UI::`, `IO::`, `Text::`,
   `Time::`, `Meta::`, `MwFastBuffer`/`MwFastArray` behaviours.
-- `C:\Users\tomekdot\Openplanet4\Openplanet4.json` - game classes under
+- `%OPENPLANET_HOME%\Openplanet4.json` - game classes under
   `ns.Game` and `ns.Control` (walk the `p` parent chain for inherited members).
 
 The live dialog tree is described in `README.md`. If a member disappears after a
