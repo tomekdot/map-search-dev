@@ -4,7 +4,7 @@ A searchable view over the map pool of the current server or channel in ManiaPla
 
 ![ManiaPlanet 4](https://img.shields.io/badge/ManiaPlanet-4-informational)
 ![Openplanet 1.29](https://img.shields.io/badge/Openplanet-1.29-informational)
-![Status: v0.1.2-dev](https://img.shields.io/badge/status-v0.1.2--dev-yellow)
+![Status: v0.1.3-dev](https://img.shields.io/badge/status-v0.1.3--dev-yellow)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
 ![Map Search window in server mode](docs/img/window-server.png)
@@ -12,7 +12,7 @@ A searchable view over the map pool of the current server or channel in ManiaPla
 **Install:** copy the `map-search-dev` folder into `Openplanet4\Plugins`, enable developer mode, then press <kbd>Alt</kbd>+<kbd>M</kbd> in game. Details in [Quick start](#quick-start).
 
 > [!WARNING]
-> Development build `v0.1.2-dev`: it is **not** on the official Openplanet plugin list, and unsigned plugin folders require developer mode in Openplanet. Requirements: ManiaPlanet 4 and Openplanet 1.29.
+> Development build `v0.1.3-dev`: it is **not** on the official Openplanet plugin list, and unsigned plugin folders require developer mode in Openplanet. Requirements: ManiaPlanet 4 and Openplanet 1.29.
 
 [Features](#features) | [Quick start](#quick-start) | [How it works](#how-it-works) | [Usage](#usage) | [Settings](#settings) | [Known limitations](#known-limitations) | [Technical reference](#technical-reference) | [Architecture](#architecture) | [Contributing](#contributing) | [License](#license)
 
@@ -25,7 +25,7 @@ A searchable view over the map pool of the current server or channel in ManiaPla
 - **Vote set and Vote jump.** Opens the map's page, selects the cell, then presses the dialog's own `ButtonOk` (set next map) or `ButtonJumpNow` (jump to map); every click is logged.
 - **Google Sheet import.** `Import sheet` loads a shared Google Sheet as CSV into the pool and caches it for the session; `Reload sheet` downloads again.
 - **Compact mode and Cover dialog.** Hide the details card for a full-width list, or pin the window over `SELECT NEXT MAP`; cover mode restores the previous geometry on exit.
-- **Four themes.** Classic, Dashboard (default), Glass and Black, with Glass opacity sliders and Black button colour pickers.
+- **Four themes.** Classic, Dashboard (default), Galaxy and Custom, with Galaxy opacity sliders and Custom button colour pickers.
 - **Keyboard navigation.** Arrows move the selection, <kbd>Enter</kbd> votes, <kbd>Ctrl</kbd>+<kbd>F</kbd> focuses search, and the hotkeys are configurable.
 - **About & Support.** A small window with the version, author and GitHub, Discord and Donate buttons.
 
@@ -94,13 +94,13 @@ The plugin logs one `[mapsearch] net ...` line when the connection state changes
 
 ## Settings
 
-All settings live in `Openplanet -> Settings -> Plugins -> Map Search`, grouped into General, Appearance, Sources, Controls, Advanced, About and Support.
+All settings live in `Openplanet -> Settings -> Plugins -> Map Search`, grouped into General, Sources, Controls, Appearance, Advanced and About.
 
 | Setting | Default | Description |
 |---|---|---|
-| UI Theme | Dashboard | Skin: Classic, Dashboard, Glass or Black. |
-| Glass Opacity | 0.45 | Glass only: window tint strength (0.15 - 0.80). |
-| Button opacity | 0.25 | Glass only: frost strength of buttons, tabs and rows (0.05 - 0.60). |
+| UI Theme | Dashboard | Skin: Classic, Dashboard, Galaxy or Custom. |
+| Glass Opacity | 0.45 | Galaxy only: window tint strength (0.15 - 0.80). |
+| Button opacity | 0.14 | Galaxy only: frost strength of buttons, tabs and rows (0.05 - 0.60). |
 | Button colour | 0.11, 0.11, 0.13 | Black only: button and row base colour. |
 | Button hover colour | 0.17, 0.17, 0.20 | Black only: hover colour. |
 | Button active colour | 0.22, 0.22, 0.26 | Black only: pressed colour. |
@@ -113,8 +113,8 @@ All settings live in `Openplanet -> Settings -> Plugins -> Map Search`, grouped 
 | Cover the map dialog | off | Open the window on top of `SELECT NEXT MAP`, sized to cover it. |
 | Toggle window key | M | Alt + key shows or hides the window. |
 | Open map dialog key | V | Alt + key opens `SELECT NEXT MAP`. |
-| Map source | 0 | 0 = server playlist, 1 = local map pool. The tabs switch it. |
-| Read the open map dialog too | off | Server mode: add the visible dialog page to the list (toolbar `Read page`). |
+| Map source | ServerPlaylist | Server playlist or local map pool, picked from the dropdown. The tabs switch it too. |
+| Read the open map dialog too | on | Server mode: add the visible dialog page to the list (toolbar `Read page`). On by default because channels often announce an empty server list. |
 | Extra map list file | empty | File in the plugin storage folder with one map name per line; `#` starts a comment. |
 | Google Sheet URL | empty | Link used by `Import sheet`. Edit, export and gviz links are accepted; the sheet must be shared with "Anyone with the link". |
 | Sheet column | 0 | 0 = use the `Map name` header or the first non-empty cell; 1 or more = that column (1 = first). |
@@ -202,7 +202,7 @@ Server mode only, off by default. It reads the visible page of `SELECT NEXT MAP`
 - The plugin never writes memory offsets and never synthesizes input. It only pages the dialog list card (restoring the original page) and clicks the dialog's own controls during a vote.
 - ManiaPlanet colour/style codes (`$i`, `$o`, `$fff`, ...) are stripped before matching and kept only for the coloured details card.
 - During development, drop a `.agent-reload` file into the plugin folder and `AgentReloadLoop` reloads the plugin.
-- To report a bug, include the ManiaPlanet and Openplanet versions, the steps to reproduce, and the `[mapsearch]` lines from `Openplanet.log`. Use `Open GitHub` or `Open Discord` in `About & Support` (the URLs are configurable in Settings -> Support).
+- To report a bug, include the ManiaPlanet and Openplanet versions, the steps to reproduce, and the `[mapsearch]` lines from `Openplanet.log`. Use `Open GitHub` or `Open Discord` in `About & Support` (the URLs are configurable in Settings -> About).
 
 ## License
 

@@ -1,10 +1,15 @@
-// Map Search window: one dashboard layout.
+// Map Search window: two layouts.
 //
+// Dashboard (default):
 //   header card   plugin title, tagline and the live mode / page status
 //   tab row       SERVER PLAYLIST | LOCAL MAP POOL, a segmented control
 //   toolbar       search field, refresh / clear, dialog tools, scan status
 //   workspace     results list on the left, details card on the right
 //   footer        state dot + short status, version on the right
+//
+// Mini quick panel (S_MiniMode): one search row, a short results list, one
+// action row (Favourite / Vote set / Vote jump) and a one-line status. Both
+// layouts read and write the same state, so they can never disagree.
 //
 // Colours come from Theme.as through g_palette and the named wrappers only.
 // Main.as pushes the dashboard style around the window, so this file never
@@ -174,7 +179,7 @@ void StatusChipAt(vec2 rowStart, const vec4 &in dotCol, const string &in text) {
 }
 
 string SourceModeLabel() {
-    if (S_SourceMode == SOURCE_LOCAL_POOL) return "LOCAL MAP POOL";
+    if (S_SourceMode == MapSource::LocalMapPool) return "LOCAL MAP POOL";
     return "SERVER PLAYLIST";
 }
 
@@ -288,7 +293,7 @@ void DrawHeaderCard() {
         // maps it has, two-toned instead of one grey sentence.
         UI::PushFontSize(FS_BODY);
         TextTone(TextMain(),
-                 S_SourceMode == SOURCE_LOCAL_POOL ? "Local map pool" : "Server playlist");
+                 S_SourceMode == MapSource::LocalMapPool ? "Local map pool" : "Server playlist");
         UI::PopFontSize();
         UI::SameLine(0, SP_S);
         UI::PushFontSize(FS_LABEL);
@@ -299,7 +304,7 @@ void DrawHeaderCard() {
         // the dialog state stays - and only in server mode, where it means
         // something. Dot: ready with a page, idle without a dialog, busy while
         // a scan or vote runs.
-        if (S_SourceMode == SOURCE_SERVER_PLAYLIST) {
+        if (S_SourceMode == MapSource::ServerPlaylist) {
             string status = "no dialog";
             vec4 dot = IdleCol();
             if (g_dialogPageCount > 0) {
@@ -323,7 +328,7 @@ void DrawHeaderCard() {
 // One segmented tab. Active: strong text, a soft tinted fill and a calm 2 px
 // accent bar (the full accent is reserved for primary actions). Inactive:
 // readable tinted text that lights up with a visible hover fill.
-void SourceTabButton(int mode, const string &in label, const vec4 &in tint,
+void SourceTabButton(MapSource mode, const string &in label, const vec4 &in tint,
                      float width, vec2 pos) {
     bool active = S_SourceMode == mode;
     vec4 fill = TintFill(tint);
@@ -341,7 +346,7 @@ void SourceTabButton(int mode, const string &in label, const vec4 &in tint,
     UI::PushStyleColor(UI::Col::ButtonHovered, active ? fill : g_palette.tabHoverBg);
     UI::PushStyleColor(UI::Col::ButtonActive, active ? fill : g_palette.tabHoverBg);
     UI::PushStyleColor(UI::Col::Text, labelCol);
-    if (UI::Button(label + "##srctab" + tostring(mode), vec2(width, TAB_H))) {
+    if (UI::Button(label + "##srctab" + tostring(int(mode)), vec2(width, TAB_H))) {
         if (S_SourceMode != mode) {
             S_SourceMode = mode;
             RefreshAll();
@@ -363,10 +368,10 @@ void DrawSourceTabs() {
     if (tabW < MIN_TAB_W) tabW = MIN_TAB_W;
 
     vec2 firstPos = UI::GetCursorScreenPos();
-    SourceTabButton(SOURCE_SERVER_PLAYLIST, "SERVER PLAYLIST", Gold(), tabW, firstPos);
+    SourceTabButton(MapSource::ServerPlaylist, "SERVER PLAYLIST", Gold(), tabW, firstPos);
     UI::SameLine(0, gap);
     vec2 secondPos = UI::GetCursorScreenPos();
-    SourceTabButton(SOURCE_LOCAL_POOL, "LOCAL MAP POOL", Teal(), tabW, secondPos);
+    SourceTabButton(MapSource::LocalMapPool, "LOCAL MAP POOL", Teal(), tabW, secondPos);
 
     // A single hairline under the row turns the two buttons into one bar.
     UI::GetWindowDrawList().AddLine(vec2(rowPos.x, rowPos.y + TAB_H + 1.0f),
@@ -444,9 +449,10 @@ void DrawStatusZone() {
     UI::PopFontSize();
 }
 
-void DrawToolbar() {
-    // --- Search group: field + the single clear button ---
-    // The hint is hand-drawn because UI::InputTextWithHint does not exist.
+// One-line search field plus its single clear button. The hint is hand-drawn
+// because UI::InputTextWithHint does not exist. Shared by the dashboard
+// toolbar and the mini quick panel, so both edit the same g_query.
+void DrawSearchRow() {
     ToolbarBegin();
     float xW = ButtonWidth("x");
     float searchW = UI::GetContentRegionAvail().x - xW - GAP_CONTROL;
@@ -477,20 +483,37 @@ void DrawToolbar() {
         g_query = "";
         OnQueryChanged();
     }
+}
 
-    // --- View group: both filters stay together and wrap as one unit ---
-    ToolbarBegin();
-    float favW = CheckboxWidth("Favourites only");
-    float compactW = CheckboxWidth("Compact");
-    ToolbarSlot(favW + GAP_CONTROL + compactW);
+// The favourites filter has exactly one state (g_favouritesOnly, read by
+// RebuildFilter), so every layout uses this one toggle instead of its own copy.
+void FavouritesOnlyToggle() {
     bool favOnly = ThemedCheckbox("Favourites only", g_favouritesOnly);
     if (favOnly != g_favouritesOnly) {
         g_favouritesOnly = favOnly;
         RebuildFilter();
     }
+}
+
+void DrawToolbar() {
+    // --- Search group: field + the single clear button ---
+    DrawSearchRow();
+
+    // --- View group: the three toggles stay together and wrap as one unit ---
+    ToolbarBegin();
+    float favW = CheckboxWidth("Favourites only");
+    float compactW = CheckboxWidth("Compact");
+    float miniW = CheckboxWidth("Mini");
+    ToolbarSlot(favW + GAP_CONTROL + compactW + GAP_CONTROL + miniW);
+    FavouritesOnlyToggle();
     UI::SameLine(0, GAP_CONTROL);
     bool compact = ThemedCheckbox("Compact", S_CompactList);
     if (compact != S_CompactList) S_CompactList = compact;
+    UI::SameLine(0, GAP_CONTROL);
+    // The mini layout has no toolbar, so this box is the fast way in; the
+    // Appearance setting is the way back out.
+    bool mini = ThemedCheckbox("Mini", S_MiniMode);
+    if (mini != S_MiniMode) S_MiniMode = mini;
 
     ToolbarSeparator();
 
@@ -523,7 +546,7 @@ void DrawToolbar() {
     }
 
     // --- Game dialog group: server playlist mode only ---
-    if (S_SourceMode == SOURCE_SERVER_PLAYLIST) {
+    if (S_SourceMode == MapSource::ServerPlaylist) {
         ToolbarBegin();
 
         ToolbarSlot(CheckboxWidth("Read page"));
@@ -661,7 +684,7 @@ bool EmptyState(const string &in title, const string &in step1 = "",
 // only repeats what the step text already says, so no new action is added.
 void DrawEmptyState() {
     if (g_entries.Length == 0) {
-        if (S_SourceMode == SOURCE_LOCAL_POOL) {
+        if (S_SourceMode == MapSource::LocalMapPool) {
             if (EmptyState("No maps in the local pool.",
                            "Install maps, then press Refresh.",
                            "Or switch to the server playlist tab.",
@@ -861,28 +884,14 @@ void DrawNoSelectionHint() {
     UI::Dummy(vec2(0, SP_M));
 }
 
-// The one action set: the details card and the compact row draw the same
-// buttons, in the same order, with the same levels. ToolbarBegin/Slot wraps
-// them when the card is narrow.
-void DrawMapActionButtons(MapEntry@ sel, bool hasSel) {
-    bool hasUid = hasSel && sel.uid.Length > 0;
+// Favourite toggle and the two vote actions. Shared by the details card, the
+// compact action row and the mini quick panel, so the labels, levels and
+// disabled reasons can never drift apart. Call it inside a ToolbarBegin row.
+void DrawFavouriteVoteButtons(MapEntry@ sel, bool hasSel) {
     bool fav = hasSel && IsFavourite(sel.nameLower);
     string favLabel = fav ? "Remove favourite" : "Favourite";
     bool canVote = CanVoteNow(hasSel);
     string voteReason = VoteDisabledReason(hasSel);
-
-    ToolbarBegin();
-
-    ToolbarSlot(ButtonWidth("Copy name"));
-    if (ActionButton("Copy name", hasSel, "Select a map first.", ButtonLevel::Secondary)) {
-        IO::SetClipboard(sel.name);
-    }
-
-    ToolbarSlot(ButtonWidth("Copy UID"));
-    if (ActionButton("Copy UID", hasUid, "The selected map has no UID.",
-                     ButtonLevel::Secondary)) {
-        IO::SetClipboard(sel.uid);
-    }
 
     ToolbarSlot(ButtonWidth(favLabel));
     if (ActionButton(favLabel, hasSel, "Select a map first.", ButtonLevel::Secondary)) {
@@ -900,6 +909,28 @@ void DrawMapActionButtons(MapEntry@ sel, bool hasSel) {
     if (ActionButton("Vote jump", canVote, voteReason, ButtonLevel::Secondary)) {
         StartVoteJump(sel.name);
     }
+}
+
+// The one action set: the details card and the compact row draw the same
+// buttons, in the same order, with the same levels. ToolbarBegin/Slot wraps
+// them when the card is narrow.
+void DrawMapActionButtons(MapEntry@ sel, bool hasSel) {
+    bool hasUid = hasSel && sel.uid.Length > 0;
+
+    ToolbarBegin();
+
+    ToolbarSlot(ButtonWidth("Copy name"));
+    if (ActionButton("Copy name", hasSel, "Select a map first.", ButtonLevel::Secondary)) {
+        IO::SetClipboard(sel.name);
+    }
+
+    ToolbarSlot(ButtonWidth("Copy UID"));
+    if (ActionButton("Copy UID", hasUid, "The selected map has no UID.",
+                     ButtonLevel::Secondary)) {
+        IO::SetClipboard(sel.uid);
+    }
+
+    DrawFavouriteVoteButtons(sel, hasSel);
 }
 
 void DrawDetailsCard(float width, float height) {
@@ -937,7 +968,7 @@ void DrawDetailsCard(float width, float height) {
                 authorText = g_infoAuthor;
             }
             DetailRowMp("AUTHOR", authorText, TextMuted());
-            if (authorText.Length == 0 && S_SourceMode == SOURCE_SERVER_PLAYLIST) {
+            if (authorText.Length == 0 && S_SourceMode == MapSource::ServerPlaylist) {
                 UI::PushFontSize(FS_LABEL);
                 TextToneWrapped(TextMuted(), "The game dialog only shows the author of the map selected in the game, not for every row.");
                 UI::PopFontSize();
@@ -1098,7 +1129,7 @@ void DrawFooter() {
     } else if (g_voteActive) {
         text = "Vote in progress...";
         dot = BusyCol();
-    } else if (S_SourceMode == SOURCE_SERVER_PLAYLIST && g_dialogPageCount == 0) {
+    } else if (S_SourceMode == MapSource::ServerPlaylist && g_dialogPageCount == 0) {
         text = "No dialog open";
     } else if (g_entries.Length > 0) {
         text = "Playlist loaded";
@@ -1200,7 +1231,7 @@ void SupportLinkButton(const string &in label, const string &in url) {
     UI::BeginDisabled(url.Length == 0);
     if (SecondaryButton(label, vec2(-1, 0)) && url.Length > 0) OpenBrowserURL(url);
     if (url.Length > 0) UI::SetItemTooltip(url);
-    else UI::SetItemTooltip("No URL configured. Set it in Settings -> Support.");
+    else UI::SetItemTooltip("No URL configured. Set it in Settings -> About.");
     UI::EndDisabled();
 }
 
@@ -1243,11 +1274,122 @@ void RenderAboutWindow() {
     UI::End();
 }
 
+// --- mini quick panel -----------------------------------------------------
+// A really small window for changing the map: search, a short list and the
+// three essential actions. No tabs, header card, details card or footer. It
+// reads and writes the same state as the dashboard (g_query, g_filtered,
+// g_selectedName), so both layouts always agree.
+
+// Short results list: the same clipper pattern as the dashboard table, but
+// two columns only (favourite dot, name) so a row stays readable at 380 px.
+void DrawMiniResultsList(float height) {
+    UI::PushStyleColor(UI::Col::ChildBg, g_palette.panelBg);
+    UI::PushStyleColor(UI::Col::Border, g_palette.panelBorder);
+    if (UI::BeginChild("##miniresults", vec2(0, height), true)) {
+        if (g_filtered.Length == 0) {
+            UI::PushFontSize(FS_LABEL);
+            TextTone(TextMuted(), g_entries.Length == 0 ? "No maps." : "No match.");
+            UI::PopFontSize();
+        } else {
+            int flags = UI::TableFlags::RowBg | UI::TableFlags::ScrollY |
+                        UI::TableFlags::NoSavedSettings;
+            UI::PushStyleColor(UI::Col::Header, NoColour());
+            UI::PushStyleColor(UI::Col::HeaderHovered, g_palette.tileHover);
+            UI::PushStyleColor(UI::Col::HeaderActive, g_palette.tileActive);
+            if (UI::BeginTable("##minimaplist", 2, flags)) {
+                UI::TableSetupColumn("", UI::TableColumnFlags::WidthFixed, STAR_COL_W);
+                UI::TableSetupColumn("NAME", UI::TableColumnFlags::WidthStretch, 1.0f);
+                UI::ListClipper clipper(int(g_filtered.Length));
+                while (clipper.Step()) {
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++) {
+                        MapEntry@ entry = g_filtered[row];
+                        bool selected = entry.name == g_selectedName;
+                        UI::TableNextRow();
+                        if (selected) {
+                            UI::TableSetBgColor(UI::TableBgTarget::RowBg0, g_palette.tileActive);
+                            UI::TableSetBgColor(UI::TableBgTarget::RowBg1, g_palette.tileActive);
+                        }
+                        UI::TableSetColumnIndex(0);
+                        DrawFavouriteDot(IsFavourite(entry.nameLower));
+                        UI::TableSetColumnIndex(1);
+                        UI::PushID(row);
+                        // A single click only selects; the vote stays an
+                        // explicit action in the row below (or Enter).
+                        if (UI::Selectable(entry.name, selected)) g_selectedName = entry.name;
+                        UI::PopID();
+                    }
+                }
+                UI::EndTable();
+            }
+            UI::PopStyleColor(3);
+        }
+    }
+    UI::EndChild();
+    UI::PopStyleColor(2);
+}
+
+// The three essential actions, through the same shared helper as the details
+// card, so labels, levels and disabled reasons are identical.
+void DrawMiniActions() {
+    MapEntry@ sel = SelectedEntry();
+    bool hasSel = sel !is null;
+    ToolbarBegin();
+    DrawFavouriteVoteButtons(sel, hasSel);
+}
+
+// One short line under the actions: the same priority order as the footer,
+// trimmed to a single line.
+void DrawMiniStatus() {
+    string text = tostring(g_filtered.Length) + " maps";
+    vec4 col = TextMuted();
+    if (g_voteActive) {
+        text = g_voteStatus.Length > 0 ? g_voteStatus : "Vote in progress...";
+        col = VoteStatusColour();
+    } else if (g_voteStatus.StartsWith("Vote stopped")) {
+        text = g_voteStatus;
+        col = VoteStatusColour();
+    } else if (g_pageScanActive) {
+        text = "Scanning pages " + tostring(g_pageScanPage) + "/" + tostring(g_pageScanPages);
+        col = BusyCol();
+    } else if (S_SourceMode == MapSource::ServerPlaylist && g_dialogPageCount == 0) {
+        text = "No dialog open";
+        col = IdleCol();
+    } else if (g_filtered.Length != g_entries.Length) {
+        text = tostring(g_filtered.Length) + " / " + tostring(g_entries.Length) + " maps";
+    }
+    UI::PushFontSize(FS_LABEL);
+    TextTone(col, FitText(text, UI::GetContentRegionAvail().x, FS_LABEL));
+    UI::PopFontSize();
+}
+
+void DrawMiniLayout() {
+    DrawSearchRow();
+    UI::Dummy(vec2(0, SP_XS));
+    // Same filter as the dashboard, on its own line so it fits at 380 px.
+    FavouritesOnlyToggle();
+    UI::Dummy(vec2(0, SP_XS));
+
+    // Reserve the action row and the status line, so the list shrinks with
+    // the window instead of pushing them out of it.
+    float frameH = UI::GetFrameHeight();
+    float statusH = UI::MeasureString("X", null, FS_LABEL).y;
+    float listH = UI::GetContentRegionAvail().y - (frameH + SP_XS + statusH + GAP_CONTROL);
+    if (listH < frameH * 2.0f) listH = frameH * 2.0f;
+
+    DrawMiniResultsList(listH);
+    DrawMiniActions();
+    DrawMiniStatus();
+}
+
 // --- entry point ----------------------------------------------------------
 
 void DrawMapSearchWindow() {
     g_windowFocused = UI::IsWindowFocused(UI::FocusedFlags::RootAndChildWindows);
     HandleListKeys();
+    if (S_MiniMode) {
+        DrawMiniLayout();
+        return;
+    }
     DrawHeaderCard();
     DrawSourceTabs();
     DrawToolbar();

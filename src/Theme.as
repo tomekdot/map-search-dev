@@ -6,14 +6,14 @@
 // Classic   - the stock Openplanet look (same approach as goaladvent-dev and
 //             event-calendar-dev: read the live ImGui style colours).
 // Dashboard - matte dark shell with a tinted header and frosted controls.
-// Glass     - transparent window with frosted controls; the list and details
+// Galaxy    - transparent window with frosted controls; the list and details
 //             cards keep a readable dark panel while the window chrome stays
 //             transparent.
 // Custom    - pure black shell; buttons, rows and text come from the button
 //             colour pickers in Config.as.
 //
 // Contrast on the panels (WCAG): content text >= 4.5:1, helper labels >= 3:1.
-// Glass is the worst case because the moving game scene shows through, so its
+// Galaxy is the worst case because the moving game scene shows through, so its
 // panel is 0.85 alpha of black: over a white scene that still measures 14.4:1
 // for content and 7.0:1 for the muted helper level.
 
@@ -111,7 +111,7 @@ class ThemePalette {
         tableHeaderBg  = innerBg;
     }
 
-    void SetTransparentGlass() {
+    void SetTransparentGalaxy() {
         float a = GlassAlpha();
         float b = ButtonAlpha();
         windowBg       = vec4(0.030, 0.030, 0.040, a);
@@ -224,7 +224,7 @@ class ThemePalette {
 ThemePalette g_palette;
 
 bool ClassicTheme() { return S_Theme == UiTheme::Classic; }
-bool GlassTheme() { return S_Theme == UiTheme::Glass; }
+bool GalaxyTheme() { return S_Theme == UiTheme::Galaxy; }
 bool CustomTheme() { return S_Theme == UiTheme::Custom; }
 
 float GlassAlpha() {
@@ -242,7 +242,7 @@ float ButtonAlpha() {
 }
 
 void RefreshPalette() {
-    if (GlassTheme()) g_palette.SetTransparentGlass();
+    if (GalaxyTheme()) g_palette.SetTransparentGalaxy();
     else if (ClassicTheme()) g_palette.SetClassic();
     else if (CustomTheme()) g_palette.SetCustom();
     else g_palette.SetDashboard();

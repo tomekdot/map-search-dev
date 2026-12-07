@@ -100,7 +100,7 @@ void RefreshAll() {
     int dialogCount = 0;
     int channelCount = 0;
 
-    if (S_SourceMode == SOURCE_LOCAL_POOL) {
+    if (S_SourceMode == MapSource::LocalMapPool) {
         int before = int(g_entries.Length);
         LoadLocalPool();
         primary = int(g_entries.Length) - before;
@@ -134,7 +134,7 @@ void RefreshAll() {
     LoadExtraList();
     LoadSheetCache();
 
-    if (S_SourceMode == SOURCE_LOCAL_POOL) {
+    if (S_SourceMode == MapSource::LocalMapPool) {
         g_scanStatus = "Local map pool: " + tostring(primary) +
                        " maps installed on this machine (not the server playlist)";
     } else if (!g_serverConnected) {
@@ -162,7 +162,7 @@ void RefreshAll() {
     LogNetStateOnce();
 
     if (S_Debug) {
-        string line = "mode=" + tostring(S_SourceMode) +
+        string line = "mode=" + tostring(int(S_SourceMode)) +
                       " entries=" + tostring(g_entries.Length) +
                       " channel=" + tostring(channelCount) +
                       " dialog=" + tostring(dialogCount) +

@@ -2,12 +2,14 @@
 // The window lives in RenderInterface(), because Openplanet suppresses Render()
 // during active driving and the map list is most useful inside a server.
 
-const string PLUGIN_VERSION = "0.1.2-dev";
+const string PLUGIN_VERSION = "0.1.3-dev";
 const string RELOAD_MARKER_NAME = ".agent-reload";
 const string WINDOW_POPUP_ID = "Map Search###mapsearchmodal";
 
 Meta::Plugin@ g_selfPlugin;
 uint64 g_lastRefreshMs = 0;
+// Last Mini mode the window was sized for, so a switch resizes it once.
+int g_lastMiniMode = -1;
 
 // The marker lives next to the plugin sources, wherever Openplanet has them.
 // No absolute path, so the same code works on any machine.
@@ -28,7 +30,7 @@ void Main() {
 
     RefreshAll();
     LogPoolSample();
-    print("[mapsearch] Loaded " + PLUGIN_VERSION + ". mode=" + tostring(S_SourceMode) +
+    print("[mapsearch] Loaded " + PLUGIN_VERSION + ". mode=" + tostring(int(S_SourceMode)) +
           " dialog=" + tostring(S_UseDialogScan) +
           " connected=" + tostring(g_serverConnected) +
           " serverInfo=" + tostring(g_serverInfoFound) +
@@ -687,11 +689,30 @@ void RenderMapSearchWindow() {
         UI::SetNextWindowPos(int(g_coverSavedPos.x), int(g_coverSavedPos.y), UI::Cond::Always);
         UI::SetNextWindowSize(int(g_coverSavedSize.x), int(g_coverSavedSize.y), UI::Cond::Always);
         g_coverRestore = false;
+    } else if (S_MiniMode) {
+        // The mini quick panel is a really small window; the layout in UI.as
+        // shrinks its list to whatever height is left.
+        UI::SetNextWindowSize(380, 240, UI::Cond::FirstUseEver);
     } else {
         UI::SetNextWindowSize(720, 540, UI::Cond::FirstUseEver);
         UI::SetNextWindowPos(90, 70, UI::Cond::FirstUseEver);
     }
-    if (!g_coverMode) UI::SetNextWindowSizeConstraints(520, 380, 1600, 1200);
+    if (!g_coverMode) {
+        if (S_MiniMode) UI::SetNextWindowSizeConstraints(300, 180, 900, 600);
+        else UI::SetNextWindowSizeConstraints(520, 380, 1600, 1200);
+    }
+
+    // FirstUseEver only sizes a window that was never created, and ImGui
+    // remembers the dashboard size. One Always frame per Mini switch resizes
+    // the existing window; afterwards the user is free to resize again.
+    int miniMode = S_MiniMode ? 1 : 0;
+    if (g_lastMiniMode < 0) {
+        g_lastMiniMode = miniMode;
+    } else if (!g_coverMode && g_lastMiniMode != miniMode) {
+        g_lastMiniMode = miniMode;
+        UI::SetNextWindowSize(S_MiniMode ? 380 : 720, S_MiniMode ? 240 : 540,
+                              UI::Cond::Always);
+    }
 
     // Cover mode is deliberately opaque: the window is a replacement for the
     // dialog underneath, so the game UI must not shine through.
