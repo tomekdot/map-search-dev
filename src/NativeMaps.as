@@ -279,6 +279,26 @@ void LoadServerPlaylist() {
     }
 }
 
+// Live callvote state, read-only from CGameNetwork. Used by the footer; the
+// plugin never casts or answers a vote outside the map dialog's own controls.
+bool VoteStateActive() {
+    CGameCtnApp@ app = GetApp();
+    if (app is null || app.Network is null) return false;
+    return app.Network.InCallvote;
+}
+
+int VoteStateYes() {
+    CGameCtnApp@ app = GetApp();
+    if (app is null || app.Network is null) return 0;
+    return int(app.Network.VoteNbYes);
+}
+
+int VoteStateNo() {
+    CGameCtnApp@ app = GetApp();
+    if (app is null || app.Network is null) return 0;
+    return int(app.Network.VoteNbNo);
+}
+
 // One diagnostic line per state change: shows whether the server info really is
 // a connected server and whether it announced any map names at all.
 string g_lastNetSignature = "";

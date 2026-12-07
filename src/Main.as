@@ -2,7 +2,7 @@
 // The window lives in RenderInterface(), because Openplanet suppresses Render()
 // during active driving and the map list is most useful inside a server.
 
-const string PLUGIN_VERSION = "0.1.0-dev";
+const string PLUGIN_VERSION = "0.1.1-dev";
 const string RELOAD_MARKER_NAME = ".agent-reload";
 const string WINDOW_POPUP_ID = "Map Search###mapsearchmodal";
 
@@ -301,6 +301,9 @@ vec2 g_coverSavedPos = vec2(90, 70);
 vec2 g_coverSavedSize = vec2(720, 540);
 bool g_coverHadListCard = false;
 bool g_coverRectLogged = false;
+// Whether the window was already open before cover mode opened it, so leaving
+// cover mode can put it back exactly as it was (closed stays closed).
+bool g_coverWindowWasOpen = false;
 
 void EnterCoverMode() {
     if (g_coverMode) return;
@@ -312,8 +315,15 @@ void EnterCoverMode() {
 void ExitCoverMode() {
     if (!g_coverMode) return;
     g_coverMode = false;
-    g_coverRestore = g_coverGeometryValid;
-    print("[mapsearch] cover: leaving, restoring the saved window geometry.");
+    if (g_coverWindowWasOpen) {
+        g_coverRestore = g_coverGeometryValid;
+        print("[mapsearch] cover: leaving, restoring the saved window geometry.");
+    } else {
+        // The window only existed for cover mode, so it goes away with it.
+        S_ShowWindow = false;
+        g_coverRestore = false;
+        print("[mapsearch] cover: leaving, closing the window (it was closed before).");
+    }
 }
 
 // Latches on the null -> non-null transition of the list card, like
@@ -327,6 +337,7 @@ void UpdateCoverMode() {
         return;
     }
     if (S_CoverDialog && !g_coverMode && !g_coverHadListCard) {
+        g_coverWindowWasOpen = S_ShowWindow;
         S_ShowWindow = true;
         EnterCoverMode();
     }
@@ -371,7 +382,7 @@ vec4 DialogCoverRect() {
                      w >= 200.0f && h >= 150.0f &&
                      max.x <= screenW + 32.0f && max.y <= screenH + 32.0f;
     if (!plausible) {
-        print("[mapsearch] cover: rect does not look like screen coordinates, using the fixed fallback.");
+        print("[mapsearch] cover: rect does not look like screen coordinates, covering the full game viewport.");
         return vec4(0.0f, 0.0f, 0.0f, 0.0f);
     }
 
@@ -392,13 +403,15 @@ void RenderMapSearchWindow() {
             UI::SetNextWindowPos(int(rect.x), int(rect.y), UI::Cond::Always);
             UI::SetNextWindowSize(int(rect.z), int(rect.w), UI::Cond::Always);
         } else {
-            float w = 720.0f;
-            float h = 540.0f;
-            float x = (float(Display::GetWidth()) - w) * 0.5f;
-            float y = (float(Display::GetHeight()) - h) * 0.5f;
-            if (x < 0) x = 0;
-            if (y < 0) y = 0;
-            UI::SetNextWindowPos(int(x), int(y), UI::Cond::Always);
+            // Resolution-independent fallback: fill the game viewport. The
+            // dialog rect is not usable in this build (BoxMin/BoxMax read -1),
+            // and a fixed 720x540 window would not cover it on other screens.
+            float margin = 8.0f;
+            float w = float(Display::GetWidth()) - 2.0f * margin;
+            float h = float(Display::GetHeight()) - 2.0f * margin;
+            if (w < 320.0f) w = 320.0f;
+            if (h < 240.0f) h = 240.0f;
+            UI::SetNextWindowPos(int(margin), int(margin), UI::Cond::Always);
             UI::SetNextWindowSize(int(w), int(h), UI::Cond::Always);
         }
     } else if (g_coverRestore) {

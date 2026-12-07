@@ -4,7 +4,7 @@ A searchable view over the map pool of the current server or channel in ManiaPla
 
 ![ManiaPlanet 4](https://img.shields.io/badge/ManiaPlanet-4-informational)
 ![Openplanet 1.29](https://img.shields.io/badge/Openplanet-1.29-informational)
-![Status: v0.1.0-dev](https://img.shields.io/badge/status-v0.1.0--dev-yellow)
+![Status: v0.1.1-dev](https://img.shields.io/badge/status-v0.1.1--dev-yellow)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
 ![Map Search window in server mode](docs/img/window-server.png)
@@ -12,7 +12,7 @@ A searchable view over the map pool of the current server or channel in ManiaPla
 **Install:** copy the `map-search-dev` folder into `Openplanet4\Plugins`, enable developer mode, then press <kbd>Alt</kbd>+<kbd>M</kbd> in game. Details in [Quick start](#quick-start).
 
 > [!WARNING]
-> Development build `v0.1.0-dev`: it is **not** on the official Openplanet plugin list, and unsigned plugin folders require developer mode in Openplanet. Requirements: ManiaPlanet 4 and Openplanet 1.29.
+> Development build `v0.1.1-dev`: it is **not** on the official Openplanet plugin list, and unsigned plugin folders require developer mode in Openplanet. Requirements: ManiaPlanet 4 and Openplanet 1.29.
 
 [Features](#features) | [Quick start](#quick-start) | [How it works](#how-it-works) | [Usage](#usage) | [Settings](#settings) | [Known limitations](#known-limitations) | [Technical reference](#technical-reference) | [Architecture](#architecture) | [Contributing](#contributing) | [License](#license)
 

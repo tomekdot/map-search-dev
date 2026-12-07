@@ -32,8 +32,6 @@ const float SEARCH_MIN_W = 120.0f;
 const float STEP_DOT_R = 7.0f;
 const float HINT_INSET = 9.0f;
 const float CHIP_TEXT_INSET = 9.0f;
-const float FOOTER_DOT_X = 4.0f;
-const float FOOTER_LABEL_X = 14.0f;
 const float FOOTER_VERSION_GAP = 24.0f;
 const float MIN_FOOTER_TEXT_W = 40.0f;
 const float STATUS_DOT_R = 3.0f;
@@ -1056,28 +1054,44 @@ void DrawWorkspace() {
 
 // --- footer ---------------------------------------------------------------
 
+// Width of a status chip for the given text.
+float ChipWidth(const string &in text) {
+    return UI::MeasureString(text, null, FS_LABEL).x + SP_M + 10.0f;
+}
+
+// Draws one chip at (x, y) and returns the x for the next chip. Chips are the
+// footer's badges: a coloured dot plus a short value.
+float DrawChipAt(float x, float y, const vec4 &in dotCol, const string &in text) {
+    float textH = UI::MeasureString("X", null, FS_LABEL).y;
+    float h = textH + SP_S;
+    float w = ChipWidth(text);
+    UI::GetWindowDrawList().AddRectFilled(vec4(x, y, w, h), g_palette.chipBg, h * 0.5f);
+    UI::GetWindowDrawList().AddCircleFilled(
+        vec2(x + SP_S + 2.0f, y + h * 0.5f), STATUS_DOT_R, dotCol);
+    UI::GetWindowDrawList().AddText(
+        vec2(x + SP_S + CHIP_TEXT_INSET, y + (h - textH) * 0.5f),
+        TextMain(), text, null, FS_LABEL);
+    return x + w + SP_XS;
+}
+
 void DrawFooter() {
-    // The only global status line. Short state words only: the toolbar zone
-    // carries the detailed scan / sheet messages, so nothing repeats here.
+    // A badge row like the one in the user's README header: overall state,
+    // map count, dialog page, scan progress and the live callvote, then the
+    // version on the right. All values are read-only.
     string text = "Ready";
     vec4 dot = IdleCol();
-    vec4 textCol = TextMuted();
     if (g_sheetError) {
         text = "Sheet import failed";
         dot = ErrorCol();
-        textCol = ErrorCol();
     } else if (g_voteStatus.StartsWith("Vote stopped")) {
         text = "Vote failed";
         dot = ErrorCol();
-        textCol = ErrorCol();
     } else if (g_pageScanActive) {
         text = "Scanning pages...";
         dot = BusyCol();
-        textCol = BusyCol();
     } else if (g_voteActive) {
         text = "Vote in progress...";
         dot = BusyCol();
-        textCol = BusyCol();
     } else if (S_SourceMode == SOURCE_SERVER_PLAYLIST && g_dialogPageCount == 0) {
         text = "No dialog open";
     } else if (g_entries.Length > 0) {
@@ -1090,17 +1104,32 @@ void DrawFooter() {
     float rowW = UI::GetContentRegionAvail().x;
     float textH = UI::MeasureString("X", null, FS_LABEL).y;
 
-    UI::GetWindowDrawList().AddCircleFilled(
-        vec2(start.x + FOOTER_DOT_X, start.y + textH * 0.5f), STATUS_DOT_R, dot);
-    UI::Dummy(vec2(FOOTER_LABEL_X, textH));
-    UI::SameLine(0, 0);
-
     string right = "v" + PLUGIN_VERSION;
     float rightW = UI::MeasureString(right, null, FS_LABEL).x;
-    float textW = rowW - rightW - FOOTER_VERSION_GAP;
-    if (textW < MIN_FOOTER_TEXT_W) textW = MIN_FOOTER_TEXT_W;
-    TextTone(textCol, FitText(text, textW, FS_LABEL));
+    float limit = start.x + rowW - rightW - FOOTER_VERSION_GAP;
 
+    float x = DrawChipAt(start.x, start.y, dot, text);
+    if (x < limit) {
+        x = DrawChipAt(x, start.y, ReadyCol(),
+                       tostring(g_entries.Length) + " maps");
+    }
+    if (g_dialogPageCount > 0 && x < limit) {
+        x = DrawChipAt(x, start.y, IdleCol(),
+                       "dialog " + tostring(g_dialogPage + 1) + "/" +
+                       tostring(g_dialogPageCount));
+    }
+    if (g_pageScanActive && x < limit) {
+        x = DrawChipAt(x, start.y, BusyCol(),
+                       "scan " + tostring(g_pageScanPage) + "/" +
+                       tostring(g_pageScanPages));
+    }
+    if (VoteStateActive() && x < limit) {
+        x = DrawChipAt(x, start.y, BusyCol(),
+                       "vote " + tostring(VoteStateYes()) + " / " +
+                       tostring(VoteStateNo()));
+    }
+
+    UI::Dummy(vec2(0, textH + SP_S));
     UI::GetWindowDrawList().AddText(vec2(start.x + rowW - rightW, start.y),
                                    TextMuted(), right, null, FS_LABEL);
     UI::PopFontSize();
