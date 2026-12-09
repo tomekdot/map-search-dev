@@ -367,9 +367,14 @@ void PushWindowChrome() {
     UI::PushStyleVar(UI::StyleVar::TabRounding, WIN_FRAME_ROUNDING);
     UI::PushStyleVar(UI::StyleVar::ScrollbarRounding, WIN_FRAME_ROUNDING);
     UI::PushStyleVar(UI::StyleVar::WindowBorderSize, 0.0f);
+    // No outline anywhere on the window chrome. Panels and controls that
+    // should keep an edge push their own border colour explicitly, so this
+    // only removes the frame around the window and its title bar.
+    UI::PushStyleColor(UI::Col::Border, NoColour());
 }
 
 void PopWindowChrome() {
+    UI::PopStyleColor();
     UI::PopStyleVar(8);
 }
 
