@@ -39,6 +39,9 @@ CControlBase@ g_voteCellFrame = null;
 
 const int VOTE_MAX_PAGE_TRIES = 20;     // ~3 s at VOTE_SETTLE_MS
 const int VOTE_MAX_CONFIRM_TRIES = 40;  // ~6 s at VOTE_SETTLE_MS
+// When the dialog exposes no selection signal at all there is nothing to wait
+// for, so the vote proceeds after a short grace period (~1.2 s).
+const int VOTE_UNVERIFIED_TRIES = 8;
 
 // The map cells are direct children of the list card: one CControlFrame per
 // cell, holding three CControlLabel (name, author, environment) and one
@@ -299,18 +302,17 @@ void UpdateVote() {
                       " nameLabels=" + tostring(g_voteLabelCount) +
                       " shown='" + shownName + "' selectedInfo='" + selectedInfo + "'.");
             }
-            if (g_voteConfirmTries > VOTE_MAX_CONFIRM_TRIES) {
-                if (haveSignal) {
-                    FinishVote("selection did not change to '" + g_voteTarget +
-                               "' (cellSelected=" + tostring(cellSelected) +
-                               " dialog shows '" + shownName +
-                               "' selectedInfo='" + selectedInfo + "')");
-                    return;
-                }
-                print("[mapsearch] vote: no selection signal in this dialog, proceeding unverified.");
-            } else {
+            if (haveSignal && g_voteConfirmTries > VOTE_MAX_CONFIRM_TRIES) {
+                FinishVote("selection did not change to '" + g_voteTarget +
+                           "' (cellSelected=" + tostring(cellSelected) +
+                           " dialog shows '" + shownName +
+                           "' selectedInfo='" + selectedInfo + "')");
                 return;
             }
+            // Without any signal there is nothing to wait for: proceed after a
+            // short grace period instead of the full six seconds.
+            if (haveSignal || g_voteConfirmTries <= VOTE_UNVERIFIED_TRIES) return;
+            print("[mapsearch] vote: no selection signal in this dialog, proceeding unverified.");
         } else {
             print("[mapsearch] vote: selection confirmed (cellSelected=" +
                   tostring(cellSelected) + " nameMatch=" + tostring(nameMatches) +
