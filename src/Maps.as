@@ -25,6 +25,10 @@ array<MapEntry@> g_filtered;
 // Lowered name -> index in g_entries, so AddEntry is O(1) per map instead of a
 // linear scan over every entry (which made a full refresh O(n^2)).
 dictionary g_entryIndex;
+// The list as it was before the current rebuild, so a refresh that finds the
+// same maps can be thrown away instead of churning the UI.
+array<MapEntry@> g_prevEntries;
+dictionary g_prevIndex;
 
 string g_scanStatus = "Nothing scanned yet";
 string g_lastScanLog = "";
@@ -37,6 +41,21 @@ void ClearEntries() {
     g_entryNamesLower.RemoveRange(0, g_entryNamesLower.Length);
     g_filtered.RemoveRange(0, g_filtered.Length);
     g_entryIndex.DeleteAll();
+}
+
+// Same maps, same order, same metadata? Then the rebuild changed nothing the
+// UI can show, and swapping it in would only reset hover, scroll and row
+// identity every few seconds.
+bool EntriesEqual(const array<MapEntry@> &in a, const array<MapEntry@> &in b) {
+    if (a.Length != b.Length) return false;
+    for (uint i = 0; i < a.Length; i++) {
+        MapEntry@ x = a[i];
+        MapEntry@ y = b[i];
+        if (x is null || y is null) return false;
+        if (x.name != y.name || x.uid != y.uid || x.author != y.author ||
+            x.source != y.source) return false;
+    }
+    return true;
 }
 
 int IndexOfEntry(const string &in name) {
@@ -94,6 +113,11 @@ void AddEntry(const string &in name, const string &in uid,
 // pool never pretends to be the server playlist. Cheap enough to run every few
 // seconds for a few hundred maps, and it never touches game state.
 void RefreshAll() {
+    // Keep the current list alive: the rebuild below may find exactly the same
+    // maps, and swapping it in would reset hover, scroll and row identity every
+    // few seconds (the visible "jump" while the panel is open).
+    g_prevEntries = g_entries;
+    g_prevIndex = g_entryIndex;
     ClearEntries();
 
     int primary = 0;
@@ -134,6 +158,16 @@ void RefreshAll() {
     LoadExtraList();
     LoadSheetCache();
 
+    // Nothing the UI can show changed? Keep the old objects and the filtered
+    // list as they are - the status text below is cheap, the list churn is not.
+    bool same = EntriesEqual(g_entries, g_prevEntries);
+    if (same) {
+        g_entries = g_prevEntries;
+        g_entryIndex = g_prevIndex;
+    }
+    g_prevEntries.RemoveRange(0, g_prevEntries.Length);
+    g_prevIndex.DeleteAll();
+
     if (S_SourceMode == MapSource::LocalMapPool) {
         g_scanStatus = "Local map pool: " + tostring(primary) +
                        " maps installed on this machine (not the server playlist)";
@@ -157,7 +191,7 @@ void RefreshAll() {
         g_scanStatus += ". Open SELECT NEXT MAP and press Scan pages.";
     }
 
-    RebuildFilter();
+    if (!same) RebuildFilter();
 
     LogNetStateOnce();
 
@@ -186,12 +220,13 @@ string g_selectedName = "";
 // so drawing 400 rows costs no string allocations.
 // True when at least one visible entry has an author. The game dialog only
 // exposes the author of the highlighted map, so most dialog rows have none and
-// an always-empty AUTHOR column is just noise.
+// an always-empty AUTHOR column is just noise. It is sticky on purpose: once
+// the column appeared it stays, so the table does not jump between two and
+// three columns every time the highlighted map changes.
 bool g_anyAuthor = false;
 
 void RebuildFilter() {
     g_filtered.RemoveRange(0, g_filtered.Length);
-    g_anyAuthor = false;
     string q = g_query.ToLower();
     for (uint i = 0; i < g_entries.Length; i++) {
         MapEntry@ entry = g_entries[i];

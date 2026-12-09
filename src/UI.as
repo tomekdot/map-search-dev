@@ -758,7 +758,13 @@ void DrawResultsList(float width, float height) {
             UI::PushStyleColor(UI::Col::Header, NoColour());
             UI::PushStyleColor(UI::Col::HeaderHovered, g_palette.tileHover);
             UI::PushStyleColor(UI::Col::HeaderActive, g_palette.tileActive);
-            if (UI::BeginTable("##maplist", columns, flags)) {
+            // Exact size so the table fills the child and owns the scrollbar:
+            // with both scrolling, each one shrinks the other's width every
+            // frame and the list flickers, especially after a resolution change.
+            vec2 tableSize = UI::GetContentRegionAvail();
+            vec2 tableOuter = vec2(tableSize.x > 0 ? tableSize.x : 0,
+                                  tableSize.y > 0 ? tableSize.y : 0);
+            if (UI::BeginTable("##maplist", columns, flags, tableOuter)) {
                 UI::TableSetupColumn("", UI::TableColumnFlags::WidthFixed, STAR_COL_W);
                 UI::TableSetupColumn("NAME", UI::TableColumnFlags::WidthStretch, 3.0f);
                 if (g_anyAuthor) {
@@ -1325,7 +1331,14 @@ void DrawMiniResultsList(float height) {
             UI::PushStyleColor(UI::Col::Header, NoColour());
             UI::PushStyleColor(UI::Col::HeaderHovered, g_palette.tileHover);
             UI::PushStyleColor(UI::Col::HeaderActive, g_palette.tileActive);
-            if (UI::BeginTable("##minimaplist", 2, flags)) {
+            // Give the table an exact size: it fills the child, so the child
+            // never overflows. Otherwise both the child and the table grow
+            // scrollbars, each one shrinking the other's width every frame -
+            // the map list flickers, especially after a resolution change.
+            vec2 tableSize = UI::GetContentRegionAvail();
+            vec2 tableOuter = vec2(tableSize.x > 0 ? tableSize.x : 0,
+                                  tableSize.y > 0 ? tableSize.y : 0);
+            if (UI::BeginTable("##minimaplist", 2, flags, tableOuter)) {
                 UI::TableSetupColumn("", UI::TableColumnFlags::WidthFixed, STAR_COL_W);
                 UI::TableSetupColumn("NAME", UI::TableColumnFlags::WidthStretch, 1.0f);
                 UI::ListClipper clipper(int(g_filtered.Length));
@@ -1415,7 +1428,11 @@ void DrawMiniLayout() {
     float actionsH = frameH * actionRows + (actionRows - 1) * SP_S;
     float listH = UI::GetContentRegionAvail().y -
                   (actionsH + SP_XS + statusH + GAP_CONTROL);
-    if (listH < frameH * 2.0f) listH = frameH * 2.0f;
+    // Whole pixels: at a fractional UI scale the measured heights are
+    // fractional, and a child that changes height by a fraction of a pixel
+    // makes its scrollbar appear and disappear - the map list flickers.
+    listH = Math::Floor(listH);
+    if (listH < Math::Floor(frameH * 2.0f)) listH = Math::Floor(frameH * 2.0f);
 
     DrawMiniResultsList(listH);
     DrawMiniActions();
