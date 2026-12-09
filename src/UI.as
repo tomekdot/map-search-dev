@@ -1393,10 +1393,22 @@ void DrawMiniLayout() {
     UI::Dummy(vec2(0, SP_XS));
 
     // Reserve the action row and the status line, so the list shrinks with
-    // the window instead of pushing them out of it.
+    // the window instead of pushing them out of it. At a narrow panel width
+    // the three actions wrap to a second line, so reserve one row per line
+    // the toolbar will actually use; otherwise "Vote jump" is drawn below the
+    // window edge.
     float frameH = UI::GetFrameHeight();
+    float rowW = UI::GetContentRegionAvail().x;
+    // The longest possible labels, so the estimate can only add a row - never
+    // hide one.
+    float actionsW = ButtonWidth("Remove favourite") + GAP_CONTROL +
+                     ButtonWidth("Vote set") + GAP_CONTROL +
+                     ButtonWidth("Vote jump");
+    int actionRows = actionsW <= rowW ? 1 : 2;
     float statusH = UI::MeasureString("X", null, FS_LABEL).y;
-    float listH = UI::GetContentRegionAvail().y - (frameH + SP_XS + statusH + GAP_CONTROL);
+    float actionsH = frameH * actionRows + (actionRows - 1) * SP_S;
+    float listH = UI::GetContentRegionAvail().y -
+                  (actionsH + SP_XS + statusH + GAP_CONTROL);
     if (listH < frameH * 2.0f) listH = frameH * 2.0f;
 
     DrawMiniResultsList(listH);
