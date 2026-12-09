@@ -469,7 +469,13 @@ void DrawSearchRow() {
         UI::SetKeyboardFocusHere(0);
     }
     string previous = g_query;
+    // No contour around the field in the themed layouts: the fill alone marks
+    // it, like the Galaxy controls in event-calendar-dev. Classic keeps the
+    // stock frame.
+    bool framed = ClassicTheme();
+    if (!framed) UI::PushStyleVar(UI::StyleVar::FrameBorderSize, 0.0f);
     g_query = UI::InputText("##query", g_query);
+    if (!framed) UI::PopStyleVar();
     if (g_query != previous) OnQueryChanged();
     if (g_query.Length == 0 && !UI::IsItemActive()) {
         vec4 field = UI::GetItemRect();

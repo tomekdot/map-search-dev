@@ -345,30 +345,31 @@ void PopDashboardStyle() {
     UI::PopStyleVar(12);
 }
 
-// --- mini quick panel -----------------------------------------------------
-// The mini panel is the only surface with its own chrome rules: light corner
-// rounding (the subtle radius event-calendar-dev gets from the default ImGui
-// style) and no outline around the window, so it reads as a flat panel over
-// the game. The inner cards keep their 1 px edge; that edge is what separates
-// the list from the game behind it.
+// --- shared window chrome -------------------------------------------------
+// Both the dashboard and the mini quick panel use the soft event-calendar-dev
+// look: light corner rounding and no outline around the window itself. Like
+// event-calendar, the title bar is left to Openplanet's own style - overriding
+// it made the title band read as a separate strip with an edge under it.
+// Card edges inside the window are untouched; those use the palette's own
+// border colour.
 // This only overrides values already pushed by PushDashboardStyle(), so call
-// it after that and pop it before PopDashboardStyle().
-const float MINI_ROUNDING = 4.0f;
-const float MINI_FRAME_ROUNDING = 3.0f;
+// it after that and pop it before PopDashboardStyle(). It must wrap Begin/End,
+// because the window chrome is painted inside Begin().
+const float WIN_ROUNDING = 4.0f;
+const float WIN_FRAME_ROUNDING = 3.0f;
 
-void PushMiniStyle() {
-    UI::PushStyleVar(UI::StyleVar::WindowRounding, MINI_ROUNDING);
-    UI::PushStyleVar(UI::StyleVar::ChildRounding, MINI_ROUNDING);
-    UI::PushStyleVar(UI::StyleVar::PopupRounding, MINI_ROUNDING);
-    UI::PushStyleVar(UI::StyleVar::FrameRounding, MINI_FRAME_ROUNDING);
-    UI::PushStyleVar(UI::StyleVar::GrabRounding, MINI_FRAME_ROUNDING);
-    UI::PushStyleVar(UI::StyleVar::TabRounding, MINI_FRAME_ROUNDING);
-    UI::PushStyleVar(UI::StyleVar::ScrollbarRounding, MINI_FRAME_ROUNDING);
-    // No outline around the window itself.
+void PushWindowChrome() {
+    UI::PushStyleVar(UI::StyleVar::WindowRounding, WIN_ROUNDING);
+    UI::PushStyleVar(UI::StyleVar::ChildRounding, WIN_ROUNDING);
+    UI::PushStyleVar(UI::StyleVar::PopupRounding, WIN_ROUNDING);
+    UI::PushStyleVar(UI::StyleVar::FrameRounding, WIN_FRAME_ROUNDING);
+    UI::PushStyleVar(UI::StyleVar::GrabRounding, WIN_FRAME_ROUNDING);
+    UI::PushStyleVar(UI::StyleVar::TabRounding, WIN_FRAME_ROUNDING);
+    UI::PushStyleVar(UI::StyleVar::ScrollbarRounding, WIN_FRAME_ROUNDING);
     UI::PushStyleVar(UI::StyleVar::WindowBorderSize, 0.0f);
 }
 
-void PopMiniStyle() {
+void PopWindowChrome() {
     UI::PopStyleVar(8);
 }
 

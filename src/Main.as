@@ -722,12 +722,10 @@ void RenderMapSearchWindow() {
         if (S_BlockOutsideBackground) UI::PushStyleColor(UI::Col::PopupBg, OpaqueWindowBg());
     }
 
-    // Mini quick panel: light corner rounding, no window outline (see
-    // PushMiniStyle). Cover mode is a fullscreen dialog replacement, so it is
-    // left alone. The style must wrap Begin/End, because the window chrome is
-    // painted inside Begin().
-    bool miniStyle = S_MiniMode && !g_coverMode;
-    if (miniStyle) PushMiniStyle();
+    // Soft window chrome for both layouts: light rounding, no outline and no
+    // separate title band (see PushWindowChrome). Cover mode keeps it too -
+    // its opaque background is pushed above.
+    PushWindowChrome();
 
     bool drawn = false;
     if (S_BlockOutsideBackground) {
@@ -756,7 +754,7 @@ void RenderMapSearchWindow() {
         if (S_BlockOutsideBackground) UI::PopStyleColor();
         UI::PopStyleColor();
     }
-    if (miniStyle) PopMiniStyle();
+    PopWindowChrome();
 }
 
 void RenderInterface() {
