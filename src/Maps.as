@@ -29,6 +29,10 @@ dictionary g_entryIndex;
 // same maps can be thrown away instead of churning the UI.
 array<MapEntry@> g_prevEntries;
 dictionary g_prevIndex;
+// ClearEntries() empties the filtered list too, so the refresh must keep its
+// own copy: restoring only the entries would leave "12 maps, 0 shown" until
+// the query changed.
+array<MapEntry@> g_prevFiltered;
 
 string g_scanStatus = "Nothing scanned yet";
 string g_lastScanLog = "";
@@ -118,6 +122,7 @@ void RefreshAll() {
     // few seconds (the visible "jump" while the panel is open).
     g_prevEntries = g_entries;
     g_prevIndex = g_entryIndex;
+    g_prevFiltered = g_filtered;
     ClearEntries();
 
     int primary = 0;
@@ -164,9 +169,11 @@ void RefreshAll() {
     if (same) {
         g_entries = g_prevEntries;
         g_entryIndex = g_prevIndex;
+        g_filtered = g_prevFiltered;
     }
     g_prevEntries.RemoveRange(0, g_prevEntries.Length);
     g_prevIndex.DeleteAll();
+    g_prevFiltered.RemoveRange(0, g_prevFiltered.Length);
 
     if (S_SourceMode == MapSource::LocalMapPool) {
         g_scanStatus = "Local map pool: " + tostring(primary) +

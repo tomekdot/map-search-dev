@@ -57,6 +57,10 @@ bool g_windowFocused = false;
 // Auto-scan latch: at most one scan per opened dialog, never a loop.
 bool g_hadListCard = false;
 bool g_autoScanArmed = false;
+// Identity of the channel list that was already auto-scanned. A page scan
+// recreates the dialog card, which re-arms the latch; without this key the
+// plugin would scan again forever, emptying and refilling the list on repeat.
+string g_lastAutoScanKey = "";
 
 // --- small text helpers ---------------------------------------------------
 
@@ -1255,6 +1259,16 @@ void AutoScanTick() {
 
     if (!S_AutoScanDialog || !g_autoScanArmed) return;
     if (g_dialogPageCount <= 1 || g_pageScanActive || g_voteActive) return;
+    // One scan per channel list. Scanning flips pages, and every page change
+    // recreates the card, so re-arming on that alone would restart the scan
+    // immediately: the map list would empty and refill forever.
+    string key = CurrentServerKey() + "|" + tostring(g_dialogPageCount) + "|" +
+                 tostring(g_serverChallengeCount);
+    if (key == g_lastAutoScanKey) {
+        g_autoScanArmed = false;
+        return;
+    }
+    g_lastAutoScanKey = key;
     g_autoScanArmed = false;
     StartPageScan();
 }

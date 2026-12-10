@@ -135,6 +135,12 @@ string g_pageScanStatus = "";
 // The channel the running scan writes into, latched at start: a channel
 // switch mid-scan must not mix its maps into the new channel's cache.
 string g_pageScanKey = "";
+// Maps collected by the running scan. They stay here until the scan finishes,
+// so the cache keeps serving the list the user already sees: clearing it at
+// start would empty the panel on every scan ("the list disappears, then comes
+// back from zero").
+array<ScanItem@> g_pageScanItems;
+
 
 // --- text helpers --------------------------------------------------------
 
@@ -651,10 +657,8 @@ void AddScannedItems() {
 // --- page scan: walk every page of the dialog list ------------------------
 
 int FindScanItem(const string &in name, int page) {
-    ChannelCache@ cache = GetChannelCache(g_pageScanKey, false);
-    if (cache is null) return -1;
-    for (uint i = 0; i < cache.items.Length; i++) {
-        if (cache.items[i].name == name && cache.items[i].page == page) return int(i);
+    for (uint i = 0; i < g_pageScanItems.Length; i++) {
+        if (g_pageScanItems[i].name == name && g_pageScanItems[i].page == page) return int(i);
     }
     return -1;
 }
@@ -694,9 +698,10 @@ void StartPageScan() {
     }
 
     g_pageScanKey = CurrentServerKey();
-    ChannelCache@ cache = GetChannelCache(g_pageScanKey, true);
-    cache.items.RemoveRange(0, cache.items.Length);
-    cache.pageCount = 0;
+    // Nothing is cleared here: the previous scan of this channel stays visible
+    // until the new one has at least one page, so pressing Scan pages does not
+    // blank the map list. The result is swapped in by FinishPageScan().
+    g_pageScanItems.RemoveRange(0, g_pageScanItems.Length);
     g_pageScanOriginal = int(g_listCard.CurrentPage);
     g_pageScanPage = 0;
     g_pageScanPages = g_dialogPageCount;
@@ -757,11 +762,27 @@ void FinishPageScan(const string &in reason) {
     g_pageScanActive = false;
     g_pageScanWaiting = false;
     g_pageScanTries = 0;
-    ChannelCache@ cache = GetChannelCache(g_pageScanKey, false);
-    if (cache !is null) cache.pageCount = g_pageScanPages;
-    int scanned = cache is null ? 0 : int(cache.items.Length);
-    g_pageScanStatus = "Scanned " + tostring(scanned) + " maps from " +
-                       tostring(g_pageScanPages) + " pages (" + reason + ").";
+
+    // Commit the staged pages only when the scan actually collected something.
+    // A scan that died before its first page keeps the channel's previous list
+    // instead of replacing it with nothing.
+    int staged = int(g_pageScanItems.Length);
+    if (staged > 0) {
+        ChannelCache@ cache = GetChannelCache(g_pageScanKey, true);
+        cache.items.RemoveRange(0, cache.items.Length);
+        for (uint i = 0; i < g_pageScanItems.Length; i++) {
+            cache.items.InsertLast(g_pageScanItems[i]);
+        }
+        cache.pageCount = g_pageScanPages;
+        g_pageScanStatus = "Scanned " + tostring(staged) + " maps from " +
+                           tostring(g_pageScanPages) + " pages (" + reason + ").";
+    } else {
+        ChannelCache@ current = FindCurrentChannelCache();
+        int kept = current is null ? 0 : int(current.items.Length);
+        g_pageScanStatus = "Scan found no maps (" + reason + "); keeping " +
+                           tostring(kept) + " cached.";
+    }
+    g_pageScanItems.RemoveRange(0, g_pageScanItems.Length);
     // If this plugin opened the dialog itself, close it again once the scan is
     // done - the user never has to press ESC.
     if (g_dialogOpenedByUs && reason == "complete") {
@@ -782,17 +803,15 @@ void UpdatePageScan() {
     if (g_pageScanLastMs != 0 && now - g_pageScanLastMs < PAGE_SETTLE_MS) return;
     g_pageScanLastMs = now;
 
+    // Re-read the dialog before deciding it is gone: a page flip recreates the
+    // controls, so a cached handle being null must not abort a running scan.
+    ScanMapDialog();
     if (g_listCard is null || g_bestFrame is null) {
         FinishPageScan("dialog closed");
         return;
     }
 
     if (g_pageScanWaiting) {
-        ScanMapDialog();
-        if (g_listCard is null || g_bestFrame is null) {
-            FinishPageScan("dialog closed");
-            return;
-        }
         if (g_dialogPage != g_pageScanPage) {
             g_pageScanTries++;
             if (g_pageScanTries > PAGE_SCAN_MAX_TRIES) {
@@ -802,10 +821,9 @@ void UpdatePageScan() {
             g_listCard.CurrentPage = uint(g_pageScanPage);
             return;
         }
-        ChannelCache@ cache = GetChannelCache(g_pageScanKey, true);
         for (uint i = 0; i < g_dialogPageItems.Length; i++) {
             if (FindScanItem(g_dialogPageItems[i].name, g_dialogPageItems[i].page) < 0) {
-                cache.items.InsertLast(g_dialogPageItems[i]);
+                g_pageScanItems.InsertLast(g_dialogPageItems[i]);
             }
         }
         g_pageScanWaiting = false;
