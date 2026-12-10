@@ -47,7 +47,20 @@ jobs:
               git log --pretty=format:'- %s' "${GITHUB_REF_NAME}"
             fi
           } > release_notes.md
-          gh release create "${GITHUB_REF_NAME}" map-search-dev.op \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "Map Search ${GITHUB_REF_NAME}" \
-            --notes-file release_notes.md
+          # The tag can already have a release (created by hand or by an earlier
+          # run of this workflow), and "gh release create" fails with 422 when
+          # tag_name exists. Update the existing release instead of creating a
+          # second one, and always refresh the attached package.
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" map-search-dev.op \
+              --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${GITHUB_REF_NAME}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Map Search ${GITHUB_REF_NAME}" \
+              --notes-file release_notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" map-search-dev.op \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Map Search ${GITHUB_REF_NAME}" \
+              --notes-file release_notes.md
+          fi
