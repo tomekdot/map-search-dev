@@ -15,8 +15,6 @@
 // Main.as pushes the dashboard style around the window, so this file never
 // pushes it again - but every colour and style var pushed here is popped here.
 
-const float HEADER_H = 40.0f;
-const float TAB_H = 28.0f;
 const float FOOTER_H = 24.0f;
 const float DETAIL_RATIO = 0.42f;
 const float SPLIT_W = 8.0f;
@@ -102,21 +100,27 @@ string FitText(const string &in text, float maxW, float size) {
 
 // --- layout measurement ---------------------------------------------------
 
-// Width of a button with the given label at the current style.
+// Width of a button with the given label at the current style. The size is
+// measured with the font the widget is actually drawn with (the window font,
+// not the FS_BODY constant): measuring with a different size made every slot
+// too narrow, so the wrap test passed for controls that then drew over each
+// other.
 float ButtonWidth(const string &in label) {
     vec2 pad = UI::GetStyleVarVec2(UI::StyleVar::FramePadding);
-    return UI::MeasureString(label, null, FS_BODY).x + pad.x * 2.0f;
+    return UI::MeasureString(label).x + pad.x * 2.0f + 2.0f;
 }
 
 // Width of a checkbox: frame square + inner spacing + label.
 float CheckboxWidth(const string &in label) {
-    return UI::MeasureString(label, null, FS_BODY).x + UI::GetFrameHeight() + SP_XS;
+    return UI::MeasureString(label).x + UI::GetFrameHeight() + SP_XS;
 }
 
 // --- toolbar row helper ---------------------------------------------------
-// Every toolbar control announces its measured width first. When it no longer
-// fits the remaining row width the helper skips SameLine(), so the control
-// starts a new line instead of leaving the window.
+// One budget per visual row. ToolbarBegin() starts a new row: the previous row
+// left the cursor on the next line, so its first control lands there too. Every
+// following control announces its measured width and gets SameLine only when it
+// still fits - otherwise it starts a new line. This is the single place that
+// knows about rows; groups never reset the budget in the middle of a line.
 float g_toolbarRowW = 0.0f;
 float g_toolbarUsed = 0.0f;
 bool g_toolbarFirst = true;
@@ -286,10 +290,13 @@ void DrawMpName(const string &in raw, const vec4 &in fallback) {
 // --- header card ----------------------------------------------------------
 
 void DrawHeaderCard() {
+    // One control row plus its padding. A fixed height left a dead strip
+    // between the header and the tabs and let the text sit off-centre.
+    float bandH = UI::GetFrameHeight() + SP_S * 2.0f;
     UI::PushStyleColor(UI::Col::ChildBg, g_palette.headerBg);
-    UI::PushStyleVar(UI::StyleVar::WindowPadding, vec2(SP_M, SP_XS));
+    UI::PushStyleVar(UI::StyleVar::WindowPadding, vec2(SP_M, SP_S));
     int flags = UI::WindowFlags::NoScrollbar | UI::WindowFlags::NoScrollWithMouse;
-    if (UI::BeginChild("##header", vec2(0, HEADER_H), UI::ChildFlags::None, flags)) {
+    if (UI::BeginChild("##header", vec2(0, bandH), UI::ChildFlags::None, flags)) {
         vec2 start = UI::GetCursorScreenPos();
 
         // One low row. The window title already says "Map Search", so the
@@ -335,7 +342,7 @@ void DrawHeaderCard() {
 // accent bar (the full accent is reserved for primary actions). Inactive:
 // readable tinted text that lights up with a visible hover fill.
 void SourceTabButton(MapSource mode, const string &in label, const vec4 &in tint,
-                     float width, vec2 pos) {
+                     float width, float height, vec2 pos) {
     bool active = S_SourceMode == mode;
     vec4 fill = TintFill(tint);
     vec4 labelCol = active ? TextMain() : MixCol(TextMuted(), tint, 0.30f);
@@ -352,7 +359,7 @@ void SourceTabButton(MapSource mode, const string &in label, const vec4 &in tint
     UI::PushStyleColor(UI::Col::ButtonHovered, active ? fill : g_palette.tabHoverBg);
     UI::PushStyleColor(UI::Col::ButtonActive, active ? fill : g_palette.tabHoverBg);
     UI::PushStyleColor(UI::Col::Text, labelCol);
-    if (UI::Button(label + "##srctab" + tostring(int(mode)), vec2(width, TAB_H))) {
+    if (UI::Button(label + "##srctab" + tostring(int(mode)), vec2(width, height))) {
         if (S_SourceMode != mode) {
             S_SourceMode = mode;
             RefreshAll();
@@ -360,7 +367,7 @@ void SourceTabButton(MapSource mode, const string &in label, const vec4 &in tint
     }
     if (active && !ClassicTheme()) {
         UI::GetWindowDrawList().AddRectFilled(
-            vec4(pos.x, pos.y + TAB_H - TAB_ACCENT_H, width, TAB_ACCENT_H), accent);
+            vec4(pos.x, pos.y + height - TAB_ACCENT_H, width, TAB_ACCENT_H), accent);
     }
     UI::PopStyleColor(4);
     UI::PopStyleVar();
@@ -372,16 +379,19 @@ void DrawSourceTabs() {
     float gap = SP_XS;
     float tabW = (rowW - gap) * 0.5f;
     if (tabW < MIN_TAB_W) tabW = MIN_TAB_W;
+    // Exactly one control row: the button is sized with the same height the
+    // accent bar and the hairline use, so the label can never spill out of it.
+    float tabH = UI::GetFrameHeight() + SP_XS;
 
     vec2 firstPos = UI::GetCursorScreenPos();
-    SourceTabButton(MapSource::ServerPlaylist, "SERVER PLAYLIST", Gold(), tabW, firstPos);
+    SourceTabButton(MapSource::ServerPlaylist, "SERVER PLAYLIST", Gold(), tabW, tabH, firstPos);
     UI::SameLine(0, gap);
     vec2 secondPos = UI::GetCursorScreenPos();
-    SourceTabButton(MapSource::LocalMapPool, "LOCAL MAP POOL", Teal(), tabW, secondPos);
+    SourceTabButton(MapSource::LocalMapPool, "LOCAL MAP POOL", Teal(), tabW, tabH, secondPos);
 
     // A single hairline under the row turns the two buttons into one bar.
-    UI::GetWindowDrawList().AddLine(vec2(rowPos.x, rowPos.y + TAB_H + 1.0f),
-                                   vec2(rowPos.x + rowW, rowPos.y + TAB_H + 1.0f),
+    UI::GetWindowDrawList().AddLine(vec2(rowPos.x, rowPos.y + tabH + 1.0f),
+                                   vec2(rowPos.x + rowW, rowPos.y + tabH + 1.0f),
                                    g_palette.tileEdge, 1.0f);
     UI::Dummy(vec2(0, HAIRLINE_GAP));
 }
@@ -488,6 +498,14 @@ void DrawSearchRow() {
             vec2(field.x + HINT_INSET, field.y + (field.w - hintH) * 0.5f),
             TextMuted(), "Search maps...", null, FS_BODY);
     }
+    // Accent ring while the field owns the keyboard: same accent as the
+    // selected row, so the active target is obvious at a glance.
+    if (UI::IsItemActive()) {
+        vec4 fr = UI::GetItemRect();
+        UI::GetWindowDrawList().AddRect(
+            vec4(fr.x - 1.0f, fr.y - 1.0f, fr.z + 2.0f, fr.w + 2.0f),
+            AccentCol(), 3.0f, 1.5f);
+    }
 
     ToolbarSlot(xW);
     if (ActionButton("x", g_query.Length > 0, "Nothing to clear.",
@@ -508,20 +526,22 @@ void FavouritesOnlyToggle() {
 }
 
 void DrawToolbar() {
-    // --- Search group: field + the single clear button ---
+    // --- Row 1: search field + its single clear button ---
     DrawSearchRow();
 
-    // --- View group: the three toggles stay together and wrap as one unit ---
+    // --- Row 2 onwards: one budget for every group, so the groups share the
+    // row while they fit and wrap as whole units when they do not. A group
+    // never restarts the budget mid-row (that was what drew the dialog tools
+    // on top of the view toggles).
     ToolbarBegin();
-    float favW = CheckboxWidth("Favourites only");
-    float compactW = CheckboxWidth("Compact");
-    float miniW = CheckboxWidth("Mini");
-    ToolbarSlot(favW + GAP_CONTROL + compactW + GAP_CONTROL + miniW);
+
+    // View group.
+    ToolbarSlot(CheckboxWidth("Favourites only"));
     FavouritesOnlyToggle();
-    UI::SameLine(0, GAP_CONTROL);
+    ToolbarSlot(CheckboxWidth("Compact"));
     bool compact = ThemedCheckbox("Compact", S_CompactList);
     if (compact != S_CompactList) S_CompactList = compact;
-    UI::SameLine(0, GAP_CONTROL);
+    ToolbarSlot(CheckboxWidth("Mini"));
     // The mini layout has no toolbar, so this box is the fast way in; the
     // Appearance setting is the way back out.
     bool mini = ThemedCheckbox("Mini", S_MiniMode);
@@ -529,14 +549,9 @@ void DrawToolbar() {
 
     ToolbarSeparator();
 
-    // --- Data group: reserved as a whole, so it wraps as a whole ---
-    float refreshW = ButtonWidth("Refresh");
-    float importW = ButtonWidth("Import sheet");
-    float reloadW = ButtonWidth("Reload sheet");
-    ToolbarSlot(refreshW + GAP_CONTROL + importW + GAP_CONTROL + reloadW);
-
+    // Data group.
+    ToolbarSlot(ButtonWidth("Refresh"));
     if (SecondaryButton("Refresh")) RefreshAll();
-    UI::SameLine(0, GAP_CONTROL);
 
     // Sheet import: Import uses the session cache when it has the URL, Reload
     // always downloads again.
@@ -544,22 +559,23 @@ void DrawToolbar() {
     string importReason = S_SheetUrl.Length == 0
         ? "Set the Google Sheet URL in Settings -> Sources."
         : "Import already running.";
+    ToolbarSlot(ButtonWidth("Import sheet"));
     if (ActionButton("Import sheet", canImport, importReason, ButtonLevel::Secondary)) {
         StartSheetImport(false);
     }
-    UI::SameLine(0, GAP_CONTROL);
 
     bool canReload = canImport && HasCachedSheet();
     string reloadReason = !HasCachedSheet()
         ? "Nothing cached yet: Import sheet downloads it once."
         : importReason;
+    ToolbarSlot(ButtonWidth("Reload sheet"));
     if (ActionButton("Reload sheet", canReload, reloadReason, ButtonLevel::Ghost)) {
         StartSheetImport(true);
     }
 
     // --- Game dialog group: server playlist mode only ---
     if (S_SourceMode == MapSource::ServerPlaylist) {
-        ToolbarBegin();
+        ToolbarSeparator();
 
         ToolbarSlot(CheckboxWidth("Read page"));
         bool dialogRead = ThemedCheckbox("Read page", S_UseDialogScan);
@@ -624,24 +640,26 @@ void DrawToolbar() {
 
 // One numbered step: a filled circle with the number, then the text. Drawn on
 // the window draw list as part of the centred block.
-void DrawStepRow(float x, float y, int number, const string &in text) {
-    vec2 textSize = UI::MeasureString(text, null, FS_LABEL);
-    float cy = y + textSize.y * 0.5f;
-    UI::GetWindowDrawList().AddCircleFilled(vec2(x + STEP_DOT_R, cy),
+// Filled dot with the step number, drawn at a cursor position that is already
+// in screen coordinates. The caller indents the text with a Dummy, so the dot
+// and its sentence always move together.
+void DrawStepDot(vec2 pos, int number, float textH) {
+    float cy = pos.y + textH * 0.5f;
+    UI::GetWindowDrawList().AddCircleFilled(vec2(pos.x + STEP_DOT_R, cy),
                                            STEP_DOT_R, g_palette.chipBg);
     string n = tostring(number);
     vec2 nSize = UI::MeasureString(n, null, FS_LABEL);
     UI::GetWindowDrawList().AddText(
-        vec2(x + STEP_DOT_R - nSize.x * 0.5f, cy - nSize.y * 0.5f),
+        vec2(pos.x + STEP_DOT_R - nSize.x * 0.5f, cy - nSize.y * 0.5f),
         TextMuted(), n, null, FS_LABEL);
-    UI::GetWindowDrawList().AddText(
-        vec2(x + STEP_DOT_R * 2.0f + GAP_CONTROL, y),
-        TextMuted(), text, null, FS_LABEL);
 }
 
 // Centred empty state: short title, numbered steps and an optional primary
-// action. Centred horizontally as one block and roughly vertically in the
-// space that is left in the panel. Returns true when the action was pressed.
+// action. Everything is placed through the normal cursor flow, so a long step
+// wraps inside the panel instead of running past its edge, and the numbered
+// dots stay attached to their text: mixing panel-relative and screen-relative
+// coordinates was what pushed the dots and the first words off the left side.
+// Returns true when the action was pressed.
 bool EmptyState(const string &in title, const string &in step1 = "",
                 const string &in step2 = "", const string &in step3 = "",
                 const string &in buttonLabel = "", bool buttonEnabled = true,
@@ -651,18 +669,22 @@ bool EmptyState(const string &in title, const string &in step1 = "",
     if (step2.Length > 0) steps.InsertLast(step2);
     if (step3.Length > 0) steps.InsertLast(step3);
 
-    float lineH = UI::MeasureString("X", null, FS_LABEL).y + SP_S;
-    float titleH = UI::MeasureString("X", null, FS_TITLE).y;
-    float buttonH = buttonLabel.Length > 0 ? UI::GetFrameHeight() + GAP_CONTROL : 0.0f;
-
+    float avail = UI::GetContentRegionAvail().x;
+    float dotW = STEP_DOT_R * 2.0f + GAP_CONTROL;
     float blockW = UI::MeasureString(title, null, FS_TITLE).x;
     for (uint i = 0; i < steps.Length; i++) {
-        float w = STEP_DOT_R * 2.0f + GAP_CONTROL + UI::MeasureString(steps[i], null, FS_LABEL).x;
+        float w = dotW + UI::MeasureString(steps[i], null, FS_LABEL).x;
         if (w > blockW) blockW = w;
     }
-    float avail = UI::GetContentRegionAvail().x;
-    float x0 = (avail - blockW) * 0.5f;
-    if (x0 < 0) x0 = 0;
+    // A block wider than the panel is left-aligned and wraps instead of
+    // sticking out on both sides.
+    if (blockW > avail - SP_M * 2.0f) blockW = avail - SP_M * 2.0f;
+    float padX = (avail - blockW) * 0.5f;
+    if (padX < 0.0f) padX = 0.0f;
+
+    float titleH = UI::MeasureString("X", null, FS_TITLE).y;
+    float lineH = UI::MeasureString("X", null, FS_LABEL).y + SP_S;
+    float buttonH = buttonLabel.Length > 0 ? UI::GetFrameHeight() + GAP_CONTROL : 0.0f;
 
     // Roughly vertical: bias the block slightly above the exact middle, which
     // reads better than a dead-centre block in a list panel.
@@ -670,21 +692,36 @@ bool EmptyState(const string &in title, const string &in step1 = "",
     float top = (UI::GetContentRegionAvail().y - blockH) * 0.40f;
     if (top < GAP_SECTION) top = GAP_SECTION;
 
-    vec2 start = UI::GetCursorScreenPos();
-    start.y += top;
-    UI::GetWindowDrawList().AddText(start, TextMain(), title, null, FS_TITLE);
-    float y = start.y + titleH + GAP_CONTROL;
+    UI::Dummy(vec2(0, top));
+    UI::PushFontSize(FS_TITLE);
+    if (padX > 0.0f) {
+        UI::Dummy(vec2(padX, 0));
+        UI::SameLine(0, 0);
+    }
+    TextToneWrapped(TextMain(), title);
+    UI::PopFontSize();
+
     for (uint i = 0; i < steps.Length; i++) {
-        DrawStepRow(x0, y, int(i) + 1, steps[i]);
-        y += lineH;
+        UI::Dummy(vec2(0, SP_XS));
+        if (padX > 0.0f) {
+            UI::Dummy(vec2(padX, 0));
+            UI::SameLine(0, 0);
+        }
+        vec2 dotPos = UI::GetCursorScreenPos();
+        float textH = UI::MeasureString(steps[i], null, FS_LABEL).y;
+        DrawStepDot(dotPos, int(i) + 1, textH);
+        UI::Dummy(vec2(dotW, 0));
+        UI::SameLine(0, 0);
+        UI::PushFontSize(FS_LABEL);
+        TextToneWrapped(TextMuted(), steps[i]);
+        UI::PopFontSize();
     }
 
-    UI::Dummy(vec2(0, top + titleH + GAP_CONTROL + lineH * float(steps.Length)));
-
     if (buttonLabel.Length == 0) return false;
+    UI::Dummy(vec2(0, SP_XS));
     float bw = ButtonWidth(buttonLabel) + SP_M * 2.0f;
     float pad = (avail - bw) * 0.5f;
-    if (pad > 0) {
+    if (pad > 0.0f) {
         UI::Dummy(vec2(pad, 0));
         UI::SameLine(0, 0);
     }
@@ -709,8 +746,8 @@ void DrawEmptyState() {
         } else if (g_listCard is null) {
             if (EmptyState("Channel playlist is only in the game dialog.",
                            "Open SELECT NEXT MAP.",
-                           "Press Scan pages.",
-                           "Every page is cached until the dialog closes.",
+                           "Pages are read automatically, or press Scan pages.",
+                           "The result is cached per channel until it changes.",
                            "Scan pages", CanScanPages(), ScanDisabledReason())) {
                 StartPageScan();
             }
@@ -782,8 +819,8 @@ void DrawResultsList(float width, float height) {
                         bool selected = entry.name == g_selectedName;
                         UI::TableNextRow();
                         if (selected) {
-                            UI::TableSetBgColor(UI::TableBgTarget::RowBg0, g_palette.tileActive);
-                            UI::TableSetBgColor(UI::TableBgTarget::RowBg1, g_palette.tileActive);
+                            UI::TableSetBgColor(UI::TableBgTarget::RowBg0, SelectionFill());
+                            UI::TableSetBgColor(UI::TableBgTarget::RowBg1, SelectionFill());
                         }
                         UI::TableSetColumnIndex(0);
                         DrawFavouriteDot(IsFavourite(entry.nameLower));
@@ -888,7 +925,9 @@ bool SelectedVisible() {
     return false;
 }
 
-// Shared by the details card and the compact action row.
+// Shared by the details card and the compact action row. The map dialog has to
+// be open: the game sends a call vote only from its own dialog, and this build
+// gives no safe way to open that dialog from a script.
 bool CanVoteNow(bool hasSel) {
     return hasSel && g_listCard !is null && !g_voteActive && !g_pageScanActive;
 }
@@ -1225,8 +1264,8 @@ void MoveSelection(int delta) {
     g_selectedName = g_filtered[next].name;
 }
 
-// Shared guard for Enter and double click: a map is selected, no scan or vote
-// is running and the dialog list exists. StartVote() re-checks the rest.
+// Shared guard for Enter and double click: a map is selected, the map dialog is
+// open and no scan or vote is running. StartVote() re-checks the rest.
 void TryVoteSelected() {
     if (g_selectedName.Length == 0) return;
     if (g_pageScanActive || g_voteActive) return;
@@ -1254,7 +1293,14 @@ void HandleListKeys() {
 void AutoScanTick() {
     bool hasCard = g_listCard !is null;
     if (hasCard && !g_hadListCard) g_autoScanArmed = true;
-    if (!hasCard) g_autoScanArmed = false;
+    if (!hasCard) {
+        g_autoScanArmed = false;
+        // A really closed dialog (no pager at all) gets a fresh scan when it
+        // reopens, even if the page count is unchanged: the previous scan may
+        // have failed. Mid-scan page transitions keep the pager, so this can
+        // not restart a running scan.
+        if (g_dialogPageCount == 0 && !g_pageScanActive) g_lastAutoScanKey = "";
+    }
     g_hadListCard = hasCard;
 
     if (!S_AutoScanDialog || !g_autoScanArmed) return;
@@ -1362,8 +1408,8 @@ void DrawMiniResultsList(float height) {
                         bool selected = entry.name == g_selectedName;
                         UI::TableNextRow();
                         if (selected) {
-                            UI::TableSetBgColor(UI::TableBgTarget::RowBg0, g_palette.tileActive);
-                            UI::TableSetBgColor(UI::TableBgTarget::RowBg1, g_palette.tileActive);
+                            UI::TableSetBgColor(UI::TableBgTarget::RowBg0, SelectionFill());
+                            UI::TableSetBgColor(UI::TableBgTarget::RowBg1, SelectionFill());
                         }
                         UI::TableSetColumnIndex(0);
                         DrawFavouriteDot(IsFavourite(entry.nameLower));

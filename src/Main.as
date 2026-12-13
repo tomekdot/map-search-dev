@@ -2,7 +2,7 @@
 // The window lives in RenderInterface(), because Openplanet suppresses Render()
 // during active driving and the map list is most useful inside a server.
 
-const string PLUGIN_VERSION = "0.1.6-dev";
+const string PLUGIN_VERSION = "0.1.7-dev";
 const string RELOAD_MARKER_NAME = ".agent-reload";
 const string WINDOW_POPUP_ID = "Map Search###mapsearchmodal";
 
@@ -30,6 +30,13 @@ void Main() {
 
     RefreshAll();
     LogPoolSample();
+    // Palette values are computed on demand, so refresh before reporting them:
+    // the shell alpha is what decides whether the game HUD can shine through.
+    RefreshPalette();
+    print("[mapsearch] theme=" + tostring(int(S_Theme)) +
+          " glass=" + tostring(GlassAlpha()) +
+          " windowBg.a=" + tostring(g_palette.windowBg.w) +
+          " panelBg.a=" + tostring(g_palette.panelBg.w) + ".");
     print("[mapsearch] Loaded " + PLUGIN_VERSION + ". mode=" + tostring(int(S_SourceMode)) +
           " dialog=" + tostring(S_UseDialogScan) +
           " connected=" + tostring(g_serverConnected) +
@@ -114,37 +121,15 @@ CControlBase@ g_openClickedCtl = null;
 int g_openScanBudget = 0;
 
 void OpenMapDialog() {
-    // Menu automation is opt-in: driving the game menu can leave it half-open
-    // and break ESC in this build (ShowMenu does not open a menu when none is
-    // shown, verified in the log). Without the setting Alt+V only explains.
-    if (!S_MenuAutomation) {
-        print("[mapsearch] open dialog: menu automation is off; open SELECT NEXT MAP with the game menu.");
-        return;
-    }
-    if (g_listCard !is null) {
-        print("[mapsearch] open dialog: the map list is already open.");
-        return;
-    }
-    if (g_openStep != 0) {
-        print("[mapsearch] open dialog: already opening.");
-        return;
-    }
-    g_openStep = 1;
-    g_openTries = 0;
-    g_openLastMs = 0;
-    @g_openOriginalFrame = null;
-    g_openOriginalKnown = false;
-    @g_openStepFrame = null;
-    g_openPendingCheck = false;
-    g_openBacks = 0;
-    g_openServerPathPending = false;
-    g_openServerPathStarted = false;
-    @g_openCard = null;
-    @g_openCardButton = null;
-    g_openCardEntry = "";
-    g_openCardEntryField = "";
-    @g_openClickedCtl = null;
-    print("[mapsearch] open dialog: start.");
+    // Refused on purpose. Verified live in this build: ShowMenu(InGameDialogs)
+    // does not open the dialog when no game menu is on screen. It leaves the
+    // menu half-open instead and ESC stops working until the game restarts.
+    // There is no other scriptable way to open SELECT NEXT MAP, so the vote is
+    // only available while the player has that dialog open. Do not re-enable
+    // this path - the step machine below stays as documentation of the tried
+    // route, but nothing calls it any more.
+    print("[mapsearch] open dialog: refused (ShowMenu breaks ESC in this build); " +
+          "open SELECT NEXT MAP with the game menu.");
 }
 
 void LogOpenStep(const string &in what, bool ok) {
@@ -714,12 +699,14 @@ void RenderMapSearchWindow() {
                               UI::Cond::Always);
     }
 
-    // Cover mode is deliberately opaque: the window is a replacement for the
-    // dialog underneath, so the game UI must not shine through.
-    bool coverStyle = g_coverMode;
-    if (coverStyle) {
-        UI::PushStyleColor(UI::Col::WindowBg, OpaqueWindowBg());
-        if (S_BlockOutsideBackground) UI::PushStyleColor(UI::Col::PopupBg, OpaqueWindowBg());
+    // The shell comes from the palette: opaque in Classic / Dashboard / Custom,
+    // frosted in Galaxy, exactly like event-calendar-dev. Cover mode replaces the
+    // game dialog, so it is forced opaque there.
+    UI::PushStyleColor(UI::Col::WindowBg,
+                       g_coverMode ? OpaqueWindowBg() : g_palette.windowBg);
+    if (S_BlockOutsideBackground) {
+        UI::PushStyleColor(UI::Col::PopupBg,
+                           g_coverMode ? OpaqueWindowBg() : g_palette.windowBg);
     }
 
     // Soft window chrome for both layouts: light rounding, no outline and no
@@ -739,6 +726,20 @@ void RenderMapSearchWindow() {
         bool open = UI::Begin("Map Search###mapsearch", S_ShowWindow);
         if (open) {
             drawn = true;
+            // A position remembered from a bigger display can bring the window
+            // back pinned to an edge, where it cannot be grabbed. Pull it into
+            // the viewport (next frame) when it is mostly off-screen.
+            vec2 pos = UI::GetWindowPos();
+            vec2 size = UI::GetWindowSize();
+            float scale = UI::GetScale();
+            if (scale <= 0.01f) scale = 1.0f;
+            float vw = float(Display::GetWidth()) / scale;
+            float vh = float(Display::GetHeight()) / scale;
+            if (!g_coverRestore &&
+                (pos.x + size.x < 120.0f || pos.x > vw - 120.0f ||
+                 pos.y < 0.0f || pos.y > vh - 80.0f)) {
+                UI::SetNextWindowPos(90, 70, UI::Cond::Always);
+            }
             DrawMapSearchWindow();
         }
         UI::End();
@@ -750,11 +751,12 @@ void RenderMapSearchWindow() {
         g_coverGeometryValid = true;
     }
 
-    if (coverStyle) {
-        if (S_BlockOutsideBackground) UI::PopStyleColor();
-        UI::PopStyleColor();
-    }
+    // Pop in reverse push order: the chrome was pushed after the window colours,
+    // so it must come off first. Popping the window colours first ate the
+    // chrome's colour and left its style vars on the stack.
     PopWindowChrome();
+    if (S_BlockOutsideBackground) UI::PopStyleColor();
+    UI::PopStyleColor();
 }
 
 void RenderInterface() {
@@ -766,6 +768,13 @@ void RenderInterface() {
     UpdateOpenDialog();
     UpdatePageScan();
     UpdateVote();
+
+    // Temporary: dump the live dialog tree once per load so the pager layout
+    // (and why CurrentPage does not move) is visible in the log.
+    if (!g_autoDumped && g_bestFrame !is null) {
+        g_autoDumped = true;
+        DumpDialogTree();
+    }
 
     // The server map pool changes rarely; a 3 s scan keeps the idle frame
     // cheap while still picking up a new playlist quickly. It is skipped

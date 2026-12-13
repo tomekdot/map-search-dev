@@ -1,8 +1,12 @@
 // Map Search - vote adapter.
 //
-// This is the only file that calls OnAction(). It performs at most two clicks:
+// This is the only file that calls OnAction(), apart from the pager arrows
+// driven from NativeMaps.as. It performs at most two clicks:
 //   1. the map cell button on the map's page inside CControlListCard
 //   2. the CControlButton next to the 'ButtonOk' entry in FrameActions
+// Page changes are delegated to DrivePagerToward() (NativeMaps.as), which
+// clicks the dialog's own pager arrow - the list card's CurrentPage writes are
+// ignored by this dialog build.
 //
 // It never touches ButtonCancel or ButtonJumpNow, never clicks the same control
 // twice, and aborts when the expected control is missing. Every step is logged,
@@ -10,8 +14,16 @@
 
 const int VOTE_SETTLE_MS = 150;
 
+// Steps. The vote never opens the game menu: it drives the map dialog the
+// player already has open.
+const int VOTE_STEP_LOCATE = 2;
+const int VOTE_STEP_PAGE = 3;
+const int VOTE_STEP_CELL = 4;
+const int VOTE_STEP_CONFIRM = 5;
+const int VOTE_STEP_CLOSE = 6;
+
 bool g_voteActive = false;
-int g_voteStep = 0;              // 1 page set, 2 click map, 3 click OK
+int g_voteStep = 0;
 string g_voteTarget = "";
 int g_voteTargetPage = -1;
 uint64 g_voteLastMs = 0;
@@ -42,6 +54,17 @@ const int VOTE_MAX_CONFIRM_TRIES = 40;  // ~6 s at VOTE_SETTLE_MS
 // When the dialog exposes no selection signal at all there is nothing to wait
 // for, so the vote proceeds after a short grace period (~1.2 s).
 const int VOTE_UNVERIFIED_TRIES = 8;
+// A locate pass visits every page once; two retries per page are enough for the
+// game to render the page that was asked for.
+const int VOTE_MAX_LOCATE_TRIES = 3;
+int g_voteLocateTries = 0;
+int g_voteCloseTries = 0;
+// Page stability gate for the vote's page walking (same rule as the page scan
+// in NativeMaps.as): a page flip animates, so the vote neither reads nor clicks
+// until the page has settled. Without it every settle tick clicked the pager
+// again and the dialog bounced between pages.
+int g_voteStablePage = -1;
+int g_voteStableTicks = 0;
 
 // The map cells are direct children of the list card: one CControlFrame per
 // cell, holding three CControlLabel (name, author, environment) and one
@@ -161,10 +184,22 @@ string DialogSelectedMapName() {
 
 void FinishVote(const string &in reason) {
     g_voteActive = false;
+    g_voteStablePage = -1;
+    g_voteStableTicks = 0;
     g_voteStatus = "Vote stopped: " + reason;
     print("[mapsearch] vote stopped: " + reason + " target='" + g_voteTarget +
           "' mapClicked=" + tostring(g_voteMapClicked) +
           " okClicked=" + tostring(g_voteOkClicked));
+    // Never leave the dialog the plugin opened on screen after a failed vote.
+    CloseDialogIfOpenedByUs();
+}
+
+// Close the map dialog, but only the one the plugin opened itself. The identity
+// check inside CloseMapDialog() keeps this from backing out of any other menu.
+void CloseDialogIfOpenedByUs() {
+    if (!g_dialogOpenedByUs) return;
+    CloseMapDialog();
+    g_dialogOpenedByUs = false;
 }
 
 // Finds the page of a map: current channel's scan cache first, then the page
@@ -174,45 +209,90 @@ int FindTargetPage(const string &in name) {
     return FindScanItemPage(name);
 }
 
-// One vote attempt per call. The map page is opened first, then the cell is
-// clicked, then the chosen action (set next / jump to). Nothing is clicked twice.
+// Moves the dialog to the map's page, or to the cell step when it is already
+// the open one. The list card's CurrentPage is ignored by this dialog build, so
+// the pager's own arrow is clicked; the cell step then waits for the page to
+// settle before it reads the cells.
+void GoToVotePage(int page) {
+    g_voteTargetPage = page;
+    g_votePageTries = 0;
+    if (g_dialogPage == page) {
+        g_voteStep = VOTE_STEP_CELL;
+        g_voteStatus = "Map is on the open page.";
+        return;
+    }
+    g_voteStep = VOTE_STEP_PAGE;
+    g_voteStatus = "Opening page " + tostring(page + 1) + "...";
+    DrivePagerToward(page);
+    g_voteStableTicks = 0;
+}
+
+// The dialog is up: either go to the known page of the target map, or walk the
+// pages to find it. The scan cache only covers pages the user scanned (or that
+// the page scan visited), so an unscanned map is located here instead of
+// sending the user to the Scan pages button.
+void BeginVoteAfterDialog() {
+    ScanMapDialog();
+    if (g_listCard is null) {
+        FinishVote("dialog closed");
+        return;
+    }
+    g_voteActive = true;
+
+    int page = FindTargetPage(g_voteTarget);
+    if (page >= 0) {
+        GoToVotePage(page);
+        print("[mapsearch] vote start: '" + g_voteTarget + "' page=" +
+              tostring(page + 1) + " action=" + VoteActionLabel());
+        return;
+    }
+    if (g_dialogPageCount <= 1) {
+        FinishVote("map not found in the dialog");
+        return;
+    }
+    g_voteStep = VOTE_STEP_LOCATE;
+    g_voteTargetPage = -1;
+    g_voteLocateTries = 0;
+    g_voteStatus = "Looking for the map...";
+    print("[mapsearch] vote start: '" + g_voteTarget +
+          "' is not in the cache, searching " + tostring(g_dialogPageCount) +
+          " pages. action=" + VoteActionLabel());
+}
+
+// One vote attempt per call. The game only sends a call vote from its own map
+// dialog, and that dialog cannot be opened from a script in this build (see
+// OpenMapDialog()), so the vote pages to the map, clicks the cell and clicks the
+// chosen action (set next / jump to) in the dialog the player has open. Nothing
+// is clicked twice.
 void StartVoteAction(const string &in name, int action) {
     if (g_voteActive) return;
     if (g_pageScanActive) {
         g_voteStatus = "Wait for the page scan to finish.";
         return;
     }
-    if (g_listCard is null) {
-        g_voteStatus = "Open SELECT NEXT MAP first.";
-        return;
-    }
-
-    int page = FindTargetPage(name);
-    if (page < 0) {
-        g_voteStatus = "Map not in the scanned list. Press Scan pages first.";
-        return;
-    }
 
     g_voteAction = action;
     g_voteTarget = name;
-    g_voteTargetPage = page;
-    g_voteActive = true;
+    g_voteTargetPage = -1;
     g_voteMapClicked = false;
     g_voteOkClicked = false;
     g_voteLastMs = 0;
     g_votePageTries = 0;
     g_voteConfirmTries = 0;
+    g_voteLocateTries = 0;
+    g_voteStablePage = -1;
+    g_voteStableTicks = 0;
 
-    if (int(g_listCard.CurrentPage) != page) {
-        g_listCard.CurrentPage = uint(page);
-        g_voteStep = 1;
-        g_voteStatus = "Opening page " + tostring(page + 1) + "...";
-    } else {
-        g_voteStep = 2;
-        g_voteStatus = "Map is on the open page.";
+    if (g_listCard !is null) {
+        BeginVoteAfterDialog();
+        return;
     }
-    print("[mapsearch] vote start: '" + name + "' page=" + tostring(page + 1) +
-          " action=" + VoteActionLabel());
+
+    // No dialog: nothing to click. The plugin must not try to open the menu
+    // itself - ShowMenu(InGameDialogs) leaves the game menu half-open and
+    // breaks ESC in this build.
+    g_voteStatus = "Open SELECT NEXT MAP first, then press Vote.";
+    print("[mapsearch] vote refused: the map dialog is not open.");
 }
 
 // Kept as the single-argument entry point used by Enter / double click / the
@@ -232,29 +312,73 @@ void UpdateVote() {
     if (g_voteLastMs != 0 && now - g_voteLastMs < VOTE_SETTLE_MS) return;
     g_voteLastMs = now;
 
+    // Re-read the dialog before deciding it is gone: a page flip recreates the
+    // controls, so a cached handle being null must not abort a running vote.
+    ScanMapDialog();
     if (g_listCard is null || g_bestFrame is null) {
         FinishVote("dialog closed");
         return;
     }
 
-    if (g_voteStep == 1) {
-        ScanMapDialog();
-        if (g_listCard is null) { FinishVote("dialog closed"); return; }
-        if (int(g_listCard.CurrentPage) != g_voteTargetPage) {
+    // Same stability gate as the page scan: a flip animates and the counter
+    // lags, so nothing is read or clicked until the page has settled.
+    if (g_dialogPage != g_voteStablePage) {
+        g_voteStablePage = g_dialogPage;
+        g_voteStableTicks = 0;
+    } else {
+        g_voteStableTicks++;
+    }
+    bool settled = g_voteStableTicks >= PAGE_STABLE_TICKS;
+
+    // Unknown page: walk the dialog pages until the map shows up. This is the
+    // same paging the scan uses, but it stops at the target instead of
+    // collecting everything, so a vote works without a prior Scan pages.
+    if (g_voteStep == VOTE_STEP_LOCATE) {
+        if (!settled) return;
+        string want = g_voteTarget.ToLower();
+        for (uint i = 0; i < g_dialogPageItems.Length; i++) {
+            if (g_dialogPageItems[i].name.ToLower() == want) {
+                print("[mapsearch] vote: found '" + g_voteTarget + "' on page " +
+                      tostring(g_dialogPageItems[i].page + 1) + ".");
+                GoToVotePage(g_dialogPageItems[i].page);
+                return;
+            }
+        }
+        // Give the settled page a couple of reads before moving on.
+        g_voteLocateTries++;
+        if (g_voteLocateTries <= VOTE_MAX_LOCATE_TRIES) return;
+        g_voteLocateTries = 0;
+        int next = g_dialogPage + 1;
+        if (next >= g_dialogPageCount) {
+            FinishVote("map '" + g_voteTarget + "' is on none of the " +
+                       tostring(g_dialogPageCount) + " pages");
+            return;
+        }
+        DrivePagerToward(next);
+        g_voteStableTicks = 0;
+        g_voteStatus = "Looking for the map... page " + tostring(next + 1) +
+                       "/" + tostring(g_dialogPageCount);
+        return;
+    }
+
+    if (g_voteStep == VOTE_STEP_PAGE) {
+        if (!settled) return;
+        if (g_dialogPage != g_voteTargetPage) {
             g_votePageTries++;
             if (g_votePageTries > VOTE_MAX_PAGE_TRIES) {
                 FinishVote("page " + tostring(g_voteTargetPage + 1) + " did not open");
                 return;
             }
-            g_listCard.CurrentPage = uint(g_voteTargetPage);
+            DrivePagerToward(g_voteTargetPage);
+            g_voteStableTicks = 0;
             return;
         }
-        g_voteStep = 2;
+        g_voteStep = VOTE_STEP_CELL;
         return;
     }
 
-    if (g_voteStep == 2) {
-        ScanMapDialog();
+    if (g_voteStep == VOTE_STEP_CELL) {
+        if (!settled) return;
         CControlButton@ cell = FindCellButton(g_voteTarget);
         if (cell is null) {
             FinishVote("map cell not found on page " + tostring(g_voteTargetPage + 1));
@@ -265,7 +389,7 @@ void UpdateVote() {
             return;
         }
         g_voteMapClicked = true;
-        g_voteStep = 3;
+        g_voteStep = VOTE_STEP_CONFIRM;
         g_voteConfirmTries = 0;
         g_voteStatus = "Map selected. Preparing the vote...";
         return;
@@ -274,7 +398,7 @@ void UpdateVote() {
     // The OK click only happens after a fresh scan proves that the game really
     // selected the target map. Clicking OK on a stale frame could vote for the
     // wrong map, which is worse than not voting at all.
-    if (g_voteStep == 3) {
+    if (g_voteStep == VOTE_STEP_CONFIRM) {
         ScanMapDialog();
         if (g_bestFrame is null) { FinishVote("dialog closed"); return; }
 
@@ -329,9 +453,25 @@ void UpdateVote() {
             return;
         }
         g_voteOkClicked = true;
-        g_voteActive = false;
         g_voteStatus = "Vote sent (" + VoteActionLabel() + "). Confirm it in the game dialog if one appears.";
         print("[mapsearch] vote done: '" + g_voteTarget + "' (" + VoteActionLabel() + ").");
+        // Give the click a settle period to take effect, then close the dialog
+        // the plugin opened, so the user is not left looking at it.
+        if (g_dialogOpenedByUs) {
+            g_voteStep = VOTE_STEP_CLOSE;
+            g_voteCloseTries = 0;
+            return;
+        }
+        g_voteActive = false;
+        return;
+    }
+
+    if (g_voteStep == VOTE_STEP_CLOSE) {
+        g_voteCloseTries++;
+        if (g_voteCloseTries < 2) return;
+        g_voteActive = false;
+        CloseDialogIfOpenedByUs();
+        print("[mapsearch] vote: closed the dialog the plugin opened.");
         return;
     }
 }

@@ -118,24 +118,25 @@ class ThemePalette {
     }
 
     void SetTransparentGalaxy() {
+        // Same recipe as event-calendar-dev: one dark shell whose alpha is the
+        // glass slider, with every inner surface a light wash on top of it
+        // instead of a separate opaque box. That is what makes the window read
+        // as one frosted panel over the game instead of a stack of black cards.
         float a = GlassAlpha();
         float b = ButtonAlpha();
-        windowBg       = vec4(0.030, 0.030, 0.040, a);
-        containerBg    = vec4(0.000, 0.000, 0.000, 0.00);
-        headerBg       = vec4(0.000, 0.000, 0.000, 0.14);
-        innerBg        = vec4(1.000, 1.000, 1.000, 0.06);
-        // Text panels stay readable over the game: 0.85 alpha of black keeps
-        // muted text above 4.5:1 even over a white scene. The window chrome
-        // above stays transparent - only the content panels are opaque.
-        panelBg        = vec4(0.000, 0.000, 0.000, 0.85);
-        panelBorder    = vec4(1.000, 1.000, 1.000, 0.22);
+        windowBg       = vec4(0.055, 0.055, 0.067, 0.92);
+        containerBg    = vec4(0.000, 0.000, 0.000, 0.16);
+        headerBg       = vec4(0.000, 0.000, 0.000, 0.10);
+        innerBg        = vec4(1.000, 1.000, 1.000, 0.08);
+        panelBg        = vec4(0.000, 0.000, 0.000, 0.55);
+        panelBorder    = vec4(1.000, 1.000, 1.000, 0.12);
         tileBg         = vec4(S_ButtonColour.x, S_ButtonColour.y, S_ButtonColour.z, b);
         tileHover      = vec4(S_ButtonHoverColour.x, S_ButtonHoverColour.y, S_ButtonHoverColour.z, b + 0.06f);
         tileActive     = vec4(S_ButtonActiveColour.x, S_ButtonActiveColour.y, S_ButtonActiveColour.z, b + 0.10f);
-        tileEdge       = vec4(1.000, 1.000, 1.000, 0.16);
-        text           = S_ButtonTextColour;
-        textMuted      = vec4(1.000, 1.000, 1.000, 0.50);
-        textDisabled   = vec4(1.000, 1.000, 1.000, 0.45);
+        tileEdge       = vec4(1.000, 1.000, 1.000, 0.12);
+        text           = vec4(1.000, 1.000, 1.000, 0.96);
+        textMuted      = vec4(1.000, 1.000, 1.000, 0.62);
+        textDisabled   = vec4(1.000, 1.000, 1.000, 0.50);
         gold           = vec4(1.000, 0.860, 0.350, 1.00);
         emerald        = vec4(0.550, 1.000, 0.650, 1.00);
         crimson        = vec4(1.000, 0.550, 0.650, 1.00);
@@ -147,7 +148,7 @@ class ThemePalette {
         stateBusy      = gold;
         stateError     = crimson;
         stateIdle      = vec4(1.000, 1.000, 1.000, 0.55);
-        chipBg         = vec4(0.000, 0.000, 0.000, 0.60);
+        chipBg         = vec4(0.000, 0.000, 0.000, 0.85);
         checkmark      = gold;
         checkboxBg     = vec4(1.000, 1.000, 1.000, 0.10);
         checkboxHover  = vec4(1.000, 1.000, 1.000, b + 0.08f);
@@ -155,7 +156,7 @@ class ThemePalette {
         onAccent       = vec4(0.060, 0.060, 0.080, 1.00);
         accent         = S_AccentColour;
         accentText     = S_AccentTextColour;
-        tabBg          = vec4(S_ButtonColour.x, S_ButtonColour.y, S_ButtonColour.z, b);
+        tabBg          = vec4(0.080, 0.090, 0.120, 0.90);
         tabActiveBg    = vec4(S_ButtonActiveColour.x, S_ButtonActiveColour.y, S_ButtonActiveColour.z, b + 0.10f);
         tabActiveText  = S_ButtonTextColour;
         tabHoverBg     = vec4(S_ButtonHoverColour.x, S_ButtonHoverColour.y, S_ButtonHoverColour.z, b + 0.04f);
@@ -288,6 +289,17 @@ vec4 ConnectedCol() { return g_palette.stateConnected; }
 vec4 BusyCol() { return g_palette.stateBusy; }
 vec4 ErrorCol() { return g_palette.stateError; }
 vec4 IdleCol() { return g_palette.stateIdle; }
+vec4 AccentCol() { return g_palette.accent; }
+
+// Selected map row: the accent as a soft fill, so the active row reads at a
+// glance the way the highlighted day does in event-calendar-dev. Blue or red
+// follows the user's accent setting; nothing here hardcodes either.
+vec4 SelectionFill() {
+    vec4 tint = vec4(g_palette.accent.x, g_palette.accent.y, g_palette.accent.z,
+                     GalaxyTheme() ? 0.55f : 0.90f);
+    if (GalaxyTheme()) return tint;
+    return MixCol(g_palette.tileActive, tint, 0.55f);
+}
 
 // Soft tinted fill behind an active tab / chip: much calmer than a primary
 // action, so a tab accent never competes with Scan pages / Vote set.

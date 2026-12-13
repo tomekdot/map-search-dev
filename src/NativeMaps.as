@@ -47,6 +47,7 @@ class ScanItem {
 class DialogScan {
     array<ScanItem@> items;
     CControlListCard@ listCard = null;
+    CControlPager@ pager = null;
     bool hasPager = false;
     int page = 0;
     int pageCount = 0;
@@ -109,6 +110,8 @@ bool g_dialogFound = false;
 CGameMenuFrame@ g_bestFrame = null;
 CGameMenu@ g_bestMenu = null;
 CControlListCard@ g_listCard = null;
+// The dialog's pager, the only control the game itself uses to change pages.
+CControlPager@ g_pager = null;
 // FrameMapInfo of the highlighted map: the only author source in the dialog.
 string g_infoMapName = "";
 string g_infoAuthor = "";
@@ -121,15 +124,30 @@ array<ScanItem@> g_dialogPageItems;
 // --- page scan -----------------------------------------------------------
 
 const int PAGE_SETTLE_MS = 130;
+// A page flip animates: the counter and the cells can still show the old page
+// for a few frames. Act and read only after the page stayed put this many ticks.
+const int PAGE_STABLE_TICKS = 3;
 // A page that never renders must end the scan instead of looping forever.
 const int PAGE_SCAN_MAX_TRIES = 10;
 
 bool g_pageScanActive = false;
 bool g_pageScanWaiting = false;
+// True while walking the dialog back to the page the user was on.
+bool g_pageScanRestoring = false;
 int g_pageScanPage = 0;
 int g_pageScanPages = 0;
 int g_pageScanOriginal = 0;
-int g_pageScanTries = 0;
+// Stall counter while driving the dialog pager: settled pages without the
+// wanted page rendering. A page that never renders ends the scan instead of
+// looping.
+int g_pageScanStall = 0;
+// The page the dialog showed on the previous tick and how many ticks it has
+// stayed there. A flip animates and the counter lags, so the scan neither
+// clicks nor reads until the page has settled (PAGE_STABLE_TICKS).
+int g_pageScanObservedPage = -1;
+int g_pageScanStableTicks = 0;
+// Temporary diagnostic counter: proves the scan driver runs at all.
+int g_pageScanTicks = 0;
 uint64 g_pageScanLastMs = 0;
 string g_pageScanStatus = "";
 // The channel the running scan writes into, latched at start: a channel
@@ -474,6 +492,7 @@ void ScanControlTree(CControlBase@ ctrl, DialogScan@ scan, int depth) {
     CControlPager@ pager = cast<CControlPager>(ctrl);
     if (pager !is null) {
         scan.hasPager = true;
+        @scan.pager = pager;
         CControlLabel@ counter = pager.LabelPageCounter;
         if (counter !is null) {
             string text = StripManiaCodes(string(counter.Label));
@@ -561,6 +580,7 @@ void ScanMapDialog() {
     @g_bestFrame = null;
     @g_bestMenu = null;
     @g_listCard = null;
+    @g_pager = null;
     g_infoMapName = "";
     g_infoAuthor = "";
     g_dialogPageItems.RemoveRange(0, g_dialogPageItems.Length);
@@ -609,6 +629,7 @@ void ScanMapDialog() {
     @g_bestFrame = bestFrame;
     @g_bestMenu = bestMenu;
     @g_listCard = best.listCard;
+    @g_pager = best.pager;
     for (uint i = 0; i < best.items.Length; i++) {
         g_dialogPageItems.InsertLast(best.items[i]);
     }
@@ -702,13 +723,21 @@ void StartPageScan() {
     // until the new one has at least one page, so pressing Scan pages does not
     // blank the map list. The result is swapped in by FinishPageScan().
     g_pageScanItems.RemoveRange(0, g_pageScanItems.Length);
-    g_pageScanOriginal = int(g_listCard.CurrentPage);
+    g_pageScanOriginal = g_dialogPage;
     g_pageScanPage = 0;
     g_pageScanPages = g_dialogPageCount;
     g_pageScanWaiting = false;
+    g_pageScanRestoring = false;
+    g_pageScanStall = 0;
+    g_pageScanObservedPage = -1;
+    g_pageScanStableTicks = 0;
     g_pageScanLastMs = 0;
+    g_pageScanTicks = 0;
     g_pageScanActive = true;
     g_pageScanStatus = "Scanning " + tostring(g_pageScanPages) + " pages...";
+    print("[mapsearch] scan start: pages=" + tostring(g_pageScanPages) +
+          " fromDialogPage=" + tostring(g_dialogPage + 1) + " key='" +
+          g_pageScanKey + "'");
 }
 
 // Emergency exit: closes the topmost in-game dialog with its own Back action
@@ -754,14 +783,10 @@ void CloseMapDialog() {
 }
 
 void FinishPageScan(const string &in reason) {
-    // Only restore the page while the dialog still exists: after it closed the
-    // cached card handle can be non-null but dead.
-    if (g_dialogFound && g_listCard !is null && g_pageScanOriginal >= 0) {
-        g_listCard.CurrentPage = uint(g_pageScanOriginal);
-    }
-    g_pageScanActive = false;
     g_pageScanWaiting = false;
-    g_pageScanTries = 0;
+    g_pageScanStall = 0;
+    g_pageScanObservedPage = -1;
+    g_pageScanStableTicks = 0;
 
     // Commit the staged pages only when the scan actually collected something.
     // A scan that died before its first page keeps the channel's previous list
@@ -783,13 +808,89 @@ void FinishPageScan(const string &in reason) {
                            tostring(kept) + " cached.";
     }
     g_pageScanItems.RemoveRange(0, g_pageScanItems.Length);
+    print("[mapsearch] scan finish: " + g_pageScanStatus);
+    bool closedDialog = false;
     // If this plugin opened the dialog itself, close it again once the scan is
     // done - the user never has to press ESC.
     if (g_dialogOpenedByUs && reason == "complete") {
         CloseMapDialog();
         g_dialogOpenedByUs = false;
+        closedDialog = true;
     }
+    // Walk the dialog back to the page the user was on. The scan stays active
+    // until the pager gets there, so the restore cannot fight the scan driver.
+    if (!closedDialog && g_dialogFound && g_listCard !is null &&
+        g_dialogPage != g_pageScanOriginal) {
+        g_pageScanRestoring = true;
+        return;
+    }
+    EndPageScan();
     RefreshAll();
+}
+
+// Clears every page scan flag once the scan and its page restore are done.
+void EndPageScan() {
+    g_pageScanActive = false;
+    g_pageScanWaiting = false;
+    g_pageScanRestoring = false;
+    g_pageScanStall = 0;
+    g_pageScanObservedPage = -1;
+    g_pageScanStableTicks = 0;
+}
+
+// The pager's own arrow button. The ButtonPrevPage/ButtonNextPage properties
+// are not bound in this dialog build, so the pager's child buttons are matched
+// by label (the live tree shows ArrowPrev / ArrowNext) as a fallback.
+CControlButton@ PagerArrow(bool next) {
+    if (g_pager is null) return null;
+    CControlButton@ button = null;
+    if (next) @button = g_pager.ButtonNextPage;
+    else @button = g_pager.ButtonPrevPage;
+    if (button !is null) return button;
+
+    CControlContainer@ container = cast<CControlContainer>(g_pager);
+    if (container is null) return null;
+    string exact = next ? "arrownext" : "arrowprev";
+    string loose = next ? "next" : "prev";
+    CControlButton@ looseMatch = null;
+    for (uint i = 0; i < container.Childs.Length; i++) {
+        CControlButton@ child = cast<CControlButton>(container.Childs[i]);
+        if (child is null) continue;
+        string label = string(child.Label).ToLower();
+        if (label == exact) return child;
+        if (looseMatch is null && label.IndexOf(loose) >= 0) @looseMatch = child;
+    }
+    return looseMatch;
+}
+
+// Drives the dialog to another page. The list card in this build reports one
+// page and its page functions do not flip the dialog, so the pager's own
+// ArrowPrev/ArrowNext buttons are the only working control. Exactly one click
+// per call, never a Cancel or validate control, and every click is logged.
+// Returns true when the click was sent (the caller then waits for the page to
+// settle before doing anything else).
+bool DrivePagerToward(int target) {
+    if (g_dialogPage == target) return true;
+    if (g_pager is null) {
+        print("[mapsearch] scan: no pager in the dialog.");
+        return false;
+    }
+    bool next = g_dialogPage < target;
+    CControlButton@ button = PagerArrow(next);
+    if (button is null) {
+        print("[mapsearch] scan: pager arrow not found.");
+        return false;
+    }
+    string label = string(button.Label);
+    try {
+        button.OnAction();
+        print("[mapsearch] scan: pager arrow '" + label + "' clicked for page " +
+              tostring(target + 1) + ".");
+        return true;
+    } catch {
+        print("[mapsearch] scan: pager arrow OnAction threw.");
+        return false;
+    }
 }
 
 // Driven from every frame while a scan is running: set a page, wait a few frames
@@ -803,6 +904,8 @@ void UpdatePageScan() {
     if (g_pageScanLastMs != 0 && now - g_pageScanLastMs < PAGE_SETTLE_MS) return;
     g_pageScanLastMs = now;
 
+    g_pageScanTicks++;
+
     // Re-read the dialog before deciding it is gone: a page flip recreates the
     // controls, so a cached handle being null must not abort a running scan.
     ScanMapDialog();
@@ -811,32 +914,84 @@ void UpdatePageScan() {
         return;
     }
 
+    // How long the dialog has been showing the same page. A flip animates and
+    // the counter/cells lag behind it, so neither a click nor a read happens
+    // until the page has settled - clicking every tick flipped the dialog back
+    // and forth (the counter flashed 1/2/3) and skipped pages.
+    if (g_dialogPage != g_pageScanObservedPage) {
+        g_pageScanObservedPage = g_dialogPage;
+        g_pageScanStableTicks = 0;
+    } else {
+        g_pageScanStableTicks++;
+    }
+    bool settled = g_pageScanStableTicks >= PAGE_STABLE_TICKS;
+    if (g_pageScanTicks <= 12 || g_pageScanTicks % 25 == 0) {
+        print("[mapsearch] scan page " + tostring(g_dialogPage + 1) + "/" +
+              tostring(g_dialogPageCount) + " stable=" + tostring(g_pageScanStableTicks) +
+              " target=" + tostring(g_pageScanPage + 1) + " settled=" +
+              tostring(settled));
+    }
+
+    if (g_pageScanRestoring) {
+        if (g_dialogPage == g_pageScanOriginal && settled) {
+            EndPageScan();
+            RefreshAll();
+            return;
+        }
+        if (!settled) return;
+        g_pageScanStall++;
+        if (g_pageScanStall > PAGE_SCAN_MAX_TRIES) {
+            EndPageScan();
+            RefreshAll();
+            return;
+        }
+        DrivePagerToward(g_pageScanOriginal);
+        g_pageScanStableTicks = 0;
+        return;
+    }
+
     if (g_pageScanWaiting) {
+        if (!settled) return;
         if (g_dialogPage != g_pageScanPage) {
-            g_pageScanTries++;
-            if (g_pageScanTries > PAGE_SCAN_MAX_TRIES) {
+            // Settled on the wrong page: at most one click per settled page,
+            // so the dialog can never be pushed past the wanted one.
+            g_pageScanStall++;
+            if (g_pageScanStall > PAGE_SCAN_MAX_TRIES) {
                 FinishPageScan("page " + tostring(g_pageScanPage + 1) + " did not render");
                 return;
             }
-            g_listCard.CurrentPage = uint(g_pageScanPage);
+            if (!DrivePagerToward(g_pageScanPage) && g_pageScanStall > 2) {
+                FinishPageScan("pager unavailable");
+                return;
+            }
+            g_pageScanStableTicks = 0;
             return;
         }
+
+        // The wanted page is rendered and settled: collect it.
         for (uint i = 0; i < g_dialogPageItems.Length; i++) {
             if (FindScanItem(g_dialogPageItems[i].name, g_dialogPageItems[i].page) < 0) {
                 g_pageScanItems.InsertLast(g_dialogPageItems[i]);
             }
         }
         g_pageScanWaiting = false;
-        g_pageScanTries = 0;
+        g_pageScanStall = 0;
         g_pageScanPage++;
+        g_pageScanStatus = "Scanning page " + tostring(g_pageScanPage) + " of " +
+                            tostring(g_pageScanPages) + "...";
         if (g_pageScanPage >= g_pageScanPages) {
             FinishPageScan("complete");
             return;
         }
     }
 
-    g_listCard.CurrentPage = uint(g_pageScanPage);
+    // Ask for the next page. The page just read is stable, so one click is
+    // enough; the next read waits for the new page to settle.
+    if (!settled) return;
     g_pageScanWaiting = true;
+    g_pageScanStall = 0;
+    DrivePagerToward(g_pageScanPage);
+    g_pageScanStableTicks = 0;
 }
 
 // --- debug dump ----------------------------------------------------------
@@ -892,6 +1047,27 @@ void DumpControlTree(CControlBase@ ctrl, int depth) {
 
 void DumpDialogTree() {
     g_dumpLines = 0;
+
+    // Every reachable menu, so the log shows whether a second frame with the
+    // visible cells exists (and why the scan picked the one it did).
+    CollectReachableMenus();
+    for (uint i = 0; i < g_scanMenus.Length; i++) {
+        CGameMenu@ menu = g_scanMenus[i];
+        if (menu is null) continue;
+        CGameMenuFrame@ frame = menu.CurrentFrame;
+        if (frame is null) {
+            print("[mapsearch] menu " + tostring(i) + ": no current frame.");
+            continue;
+        }
+        DialogScan@ probe = DialogScan();
+        g_scanBudget = MAX_CONTROLS;
+        ScanControlTree(frame, probe, 0);
+        string frameId = frame.Nod !is null ? frame.IdName : "?";
+        print("[mapsearch] menu " + tostring(i) + ": frame='" + frameId +
+              "' cells=" + tostring(probe.items.Length) +
+              " page=" + tostring(probe.page + 1) + "/" + tostring(probe.pageCount) +
+              " pager=" + tostring(probe.hasPager));
+    }
 
     // DialogList_Nods is a separate read-only buffer on CGameCtnMenus. If it
     // keeps entries after the dialog closes, the channel list could be read
@@ -964,3 +1140,4 @@ void LoadExtraList() {
         AddEntry(StripManiaCodes(line), "", "", "list", line, "");
     }
 }
+
